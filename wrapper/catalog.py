@@ -7,7 +7,7 @@ BASES = {
         (("stt", "stt_stream"), "stt_stream"),
         (("align",), "align"),
     ],
-    # Intel iGPU / Arc: OpenVINO GenAI ASRPipeline; stt_stream is decoder-token streaming after the utterance.
+    # Intel iGPU / Arc: one OpenVINO encoder+decoder (wrapper/ov_asr_batch.py) serves offline, batch and stream.
     "ov": [
         (("stt", "stt_stream"), "stt_stream"),
         (("align",), "align"),

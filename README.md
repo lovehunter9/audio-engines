@@ -223,7 +223,7 @@ passes. For the same reason the build's final import check must go **through**
 | Base | Image | Capabilities | Engine / runtime | Status |
 |---|---|---|---|---|
 | `qwen` | `beclab/audio-qwen` | `stt`, `stt_stream`, `align` | qwen-asr transformers; one package, two loads | in progress |
-| `ov` | `beclab/audio-qwen-ov` | `stt`, `stt_stream`, `align` | OpenVINO GenAI Qwen3-ASR + ForcedAligner (Intel iGPU / Arc, amd64) | in progress |
+| `ov` | `beclab/audio-qwen-ov` | `stt`, `stt_stream`, `align` | OpenVINO Qwen3-ASR + ForcedAligner (Intel iGPU / Arc, amd64) | in progress |
 | `whisperov` | `beclab/audio-whisper-ov` | `stt` (+ `/v1/audio/translations`) | OpenVINO GenAI WhisperPipeline (Intel GPU, amd64) | in progress |
 | `enhanceov` | `beclab/audio-enhance-ov` | `enhance` | SpeechBrain → OpenVINO GPU (amd64) | in progress |
 | `fasterwhisper` | `beclab/audio-fasterwhisper` | `stt` (+ `/v1/audio/translations`) | faster-whisper (CTranslate2) | validated |
@@ -470,19 +470,21 @@ says so by declaring a smaller `REQUIRED_GPU_MEMORY`; one that really does
 own more of the card says so through the platform's grant.
 
 **`ov`.** Intel iGPU and discrete Arc share this image. There is no vLLM on it:
-`stt_stream.py` branches on `AUDIO_BASE=ov` (image `audio-qwen-ov`) and loads `openvino_genai.ASRPipeline`
-on device `GPU` when `OLARES_GPU_MODE` starts with `intel` (a written `--device`
-still wins; quota `0` infers `CPU`). Converted IR is
-preferred (`openvino/` next to the HF snapshot); a missing IR is exported once
-with `optimum-cli` and reused. `--batch-max-spans` above 1 sends the group to
-one `generate()` (this image patches GenAI to accept a list of waveforms,
-encodes each clip, then one decoder.generate() after reshaping the decoder
-IR so `encoder_hidden_states` is not frozen at batch=1). `stt_stream` runs
+`stt_stream.py` branches on `AUDIO_BASE=ov` (image `audio-qwen-ov`) and compiles
+one encoder and one decoder (`wrapper/ov_asr_batch.py`) on device `GPU` when
+`OLARES_GPU_MODE` starts with `intel` (a written `--device` still wins; quota `0`
+infers `CPU`). Converted IR is preferred (`openvino/` next to the HF snapshot); a
+missing IR is exported once with `optimum-cli` and reused. That one engine serves
+every request: a single clip, a `--batch-max-spans` group (each clip encoded, then
+one greedy decode after reshaping the decoder IR so `encoder_hidden_states` is not
+frozen at batch=1; a group that fails or collapses to filler goes again one clip at
+a time), and the stream. GenAI's `ASRPipeline` is not loaded: it takes no text
+prefix, so it could never stream, and beside the engine it held a second copy of
+the weights on the card. `stt_stream` runs
 the same algorithm as the `qwen` base, which is qwen-asr's own streaming: every
 chunk, the whole audio so far is decoded again under the text already decoded
 (minus its last five tokens), and a `partial` goes out while audio is still
-arriving. On OpenVINO the decode goes through the batch engine above, because
-GenAI's `ASRPipeline` takes no text prefix. There is no encoder cache, so each
+arriving. There is no encoder cache, so each
 step re-encodes everything since the last roll; the roll is 30 s here instead
 of 240 s. Measured on Arc Pro B70 (Qwen3-ASR 0.6B), a step costs 65 ms at 1 s
 of audio and about 210 ms at 8 s; one step every 0.5 s slowed a 35B LLM sharing
