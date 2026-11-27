@@ -3487,29 +3487,6 @@ def t_ov():
     from fastapi.testclient import TestClient
     from wrapper.caps import stt_stream as q
 
-    class Pipe:
-        def __init__(self):
-            self.calls = []
-
-        def generate(self, raw, streamer=None, **kw):
-            self.calls.append({"n": len(raw), "kw": kw, "has_streamer": streamer is not None})
-            if streamer:
-                streamer("hello")
-                streamer(" world")
-            return types.SimpleNamespace(texts=["hello world"], languages=["English"])
-
-    os.environ["AUDIO_BASE"] = "ov"
-    pipe = Pipe()
-    q._decode_to_16k_mono = lambda raw, fn: np.zeros(SR * 4, dtype="float32")
-    q._state.update(ready=True, asr=pipe, error=None)
-    with TestClient(q.build_app(["stt", "stt_stream"])) as c:
-        spec = c.get("/api/engine-spec").json()
-        check("ov align is implemented but not served on an stt-only instance",
-              [e for e in spec["endpoints"]
-               if e.get("capability") == "align" and not e["available"]])
-        check("ov still advertises the WS stream",
-              ("WS", "/v1/audio/stream") in mounted(c))
-        both_ways(c, "/v1/audio/transcriptions", WAV, {}, "ov stt", meters=("input",))
     class Tokenizer:
         def encode(self, text):
             return list(text)
@@ -3518,16 +3495,31 @@ def t_ov():
             return "".join(ids)
 
     class Batch:
-        """The batch engine a stream decodes through: the whole take so far under our prompt."""
+        """The one OpenVINO engine: whole clips through generate_many, the stream through continue_text."""
 
         processor = types.SimpleNamespace(tokenizer=Tokenizer())
 
         def __init__(self):
             self.calls = []
 
+        def generate_many(self, clips, language=None, context="", max_new_tokens=64):
+            return [("hello world", "English") for _ in clips]
+
         def continue_text(self, clip, text_prompt, max_new_tokens):
             self.calls.append(len(clip))
             return "hello world"[: 5 * len(self.calls)]
+
+    os.environ["AUDIO_BASE"] = "ov"
+    q._decode_to_16k_mono = lambda raw, fn: np.zeros(SR * 4, dtype="float32")
+    q._state.update(ready=True, ov_batch=Batch(), error=None)
+    with TestClient(q.build_app(["stt", "stt_stream"])) as c:
+        spec = c.get("/api/engine-spec").json()
+        check("ov align is implemented but not served on an stt-only instance",
+              [e for e in spec["endpoints"]
+               if e.get("capability") == "align" and not e["available"]])
+        check("ov still advertises the WS stream",
+              ("WS", "/v1/audio/stream") in mounted(c))
+        both_ways(c, "/v1/audio/transcriptions", WAV, {}, "ov stt", meters=("input",))
 
     utils = types.ModuleType("qwen_asr.inference.utils")
     utils.SAMPLE_RATE = SR

@@ -237,10 +237,10 @@ def _xml_has_input(path, name, limit=1048576):
 
 
 def _looks_like_ov_ir(path):
-    """GenAI's Qwen3ASRDecoder compiles openvino_decoder_model.xml and sets beam_idx.
+    """The engine compiles openvino_decoder_model.xml and sets beam_idx on every step.
 
     Any .xml is not enough: `--task automatic-speech-recognition` (no -with-past)
-    writes a Whisper-style stateless decoder. ASRPipeline then 500s with
+    writes a Whisper-style stateless decoder, which then 500s with
     'Port for tensor name beam_idx was not found.'
     """
     if not path or not os.path.isdir(path):
@@ -272,7 +272,7 @@ def _resolve_hf_dir(repo):
 
 
 def _ensure_ov_ir(src):
-    """ASRPipeline wants a converted OpenVINO directory, not the raw HF checkpoint.
+    """The engine wants a converted OpenVINO directory, not the raw HF checkpoint.
 
     Prefer an `openvino/` subdir (what the chart can ship) or xml already in src;
     otherwise export once next to the snapshot so the next start skips this.
@@ -305,22 +305,19 @@ def _ensure_ov_ir(src):
 
 
 def _load_ov():
-    _p("importing openvino_genai (device=%s) ..." % _ov_device())
-    import openvino_genai as ov_genai
-
     src = _resolve_hf_dir(MODEL_REPO)
     model_dir = _ensure_ov_ir(src)
     device = _ov_device()
     cache = os.path.join(os.environ.get("HF_HOME") or "/tmp", "openvino_cache")
     os.makedirs(cache, exist_ok=True)
-    _p("ASRPipeline(model=%s, device=%s, mmap=off)" % (model_dir, device))
-    # mmap of an intact IR on the hostPath raises SIGBUS (exit 135); read the file instead.
+    # One compiled encoder+decoder serves every request. GenAI's ASRPipeline beside it held a
+    # second copy of the weights on the card (3.5 GiB instead of ~2 for 0.6B) and could not
+    # stream anyway: it takes no text prefix.
+    _p("OpenVINO ASR engine (model=%s, device=%s, mmap=off)" % (model_dir, device))
     from ..ov_compile_lock import gpu_compile
 
-    # Hold the lock through both compiles and the warmup. The IR export above stays outside it.
+    # Hold the lock through the compile and the warmup. The IR export above stays outside it.
     with gpu_compile(device):
-        pipe = ov_genai.ASRPipeline(model_dir, device, CACHE_DIR=cache, ENABLE_MMAP=False)
-        _state["asr"] = pipe
         from .. import ov_asr_batch
 
         _state["ov_batch"] = ov_asr_batch.Engine.load(model_dir, src, device, cache)
@@ -329,28 +326,11 @@ def _load_ov():
         _warmup()
     _state["ready"] = True
     _p("engine READY: %s (openvino %s)" % (MODEL_REPO, device))
-    log.info("openvino-genai ASR loaded: %s device=%s", MODEL_REPO, device)
-
-
-def _ov_result_text(result):
-    texts = getattr(result, "texts", None)
-    if texts:
-        return (texts[0] or "").strip()
-    t = getattr(result, "text", None)
-    if t:
-        return str(t).strip()
-    return (str(result) if result is not None else "").strip()
-
-
-def _ov_result_language(result, fallback=None):
-    langs = getattr(result, "languages", None)
-    if langs:
-        return langs[0] or fallback
-    return fallback
+    log.info("openvino ASR loaded: %s device=%s", MODEL_REPO, device)
 
 
 def _ov_batch_collapsed(pairs, clips):
-    """True when a long group came back as the same one-word filler; serial official generate does not."""
+    """True when a long group came back as the same one-word filler; one clip at a time does not."""
     if len(pairs) < 2:
         return False
     fillers = {"okay.", "okay", "ok.", "ok", "oh.", "oh", "yeah.", "yeah",
@@ -369,50 +349,35 @@ def _ov_batch_collapsed(pairs, clips):
     return long_enough and all(t in fillers for t in texts)
 
 
-def _ov_generate(audio, language=None, streamer=None):
-    asr = _state["asr"]
-    raw = audio.astype("float32").reshape(-1).tolist()
-    kw = {"max_new_tokens": _ov_max_new_tokens(len(raw) / 16000.0)}
-    lang = _ov_language(language)
-    if lang:
-        kw["language"] = lang
-    if streamer is not None:
-        kw["streamer"] = streamer
-    return asr.generate(raw, **kw)
-
-
 def _ov_generate_many(clips, language=None, context=""):
-    """One group, one decoder generate. Official generate() is one waveform
-    and has no context hook; B>1 or a prompt uses the wrapper batch engine.
-    CUDA still goes through qwen-asr transcribe(list) — this is ov-only.
-    """
-    if len(clips) == 1 and not (context or "").strip():
-        result = _ov_generate(clips[0], language=language)
-        return [(_ov_result_text(result), _ov_result_language(result, language))]
+    """One group, one decoder generate on the one loaded engine; a group that fails or collapses
+    to filler goes again one clip at a time. CUDA goes through qwen-asr transcribe(list)."""
     eng = _state.get("ov_batch")
     if eng is None:
-        raise RuntimeError("openvino batch engine is not loaded")
-    seconds = 0.0
-    for c in clips:
-        raw = c.astype("float32").reshape(-1)
-        seconds = max(seconds, (len(raw.tolist()) if hasattr(raw, "tolist") else len(raw)) / 16000.0)
-    try:
-        pairs = eng.generate_many(
-            clips, language=_ov_language(language) or language,
+        raise RuntimeError("openvino engine is not loaded")
+
+    def run(group):
+        seconds = 0.0
+        for c in group:
+            raw = c.astype("float32").reshape(-1)
+            seconds = max(seconds, (len(raw.tolist()) if hasattr(raw, "tolist") else len(raw)) / 16000.0)
+        return eng.generate_many(
+            group, language=_ov_language(language) or language,
             context=context or "", max_new_tokens=_ov_max_new_tokens(seconds),
         )
+
+    if len(clips) == 1:
+        return run(clips)
+    try:
+        pairs = run(clips)
         if not _ov_measure_batch and _ov_batch_collapsed(pairs, clips):
             raise RuntimeError("openvino batch collapsed to filler")
         return pairs
     except Exception as e:
         if _ov_measure_batch:
             raise
-        log.warning("openvino batch generate_many failed (%s); official generate per clip", e)
-        out = []
-        for clip in clips:
-            result = _ov_generate(clip, language=language)
-            out.append((_ov_result_text(result), _ov_result_language(result, language)))
-        return out
+        log.warning("openvino group of %d failed (%s); one clip at a time", len(clips), e)
+        return [run([clip])[0] for clip in clips]
 
 
 def _load_blocking():
@@ -471,8 +436,8 @@ def _tf_generate(asr, prompt, wav, max_new_tokens):
 
 
 def _stream_engine():
-    """What a stream decodes with: on OpenVINO the batch engine, whose text prompt is ours to build
-    (GenAI's ASRPipeline takes no prefix); qwen-asr's own load otherwise."""
+    """What a stream decodes with: on OpenVINO the one engine, whose text prompt is ours to build;
+    qwen-asr's own load otherwise."""
     return _state["ov_batch"] if _is_ov() else _state["asr"]
 
 
@@ -1420,10 +1385,7 @@ def _text_and_language(r):
 def _offline_transcribe(audio, language=None, context=""):
     # Native offline transcription on the same load; max_tokens is raised then restored.
     if _is_ov():
-        if context:
-            return _ov_generate_many([audio], language=language, context=context)[0]
-        result = _ov_generate(audio, language=language)
-        return _ov_result_text(result), _ov_result_language(result, language)
+        return _ov_generate_many([audio], language=language, context=context)[0]
     asr = _state["asr"]
     sp = getattr(asr, "sampling_params", None)
     old = getattr(sp, "max_tokens", _MISSING) if sp is not None else _MISSING

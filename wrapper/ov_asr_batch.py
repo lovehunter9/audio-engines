@@ -300,8 +300,9 @@ class Engine:
         import numpy as np
 
         t0 = time.monotonic()
+        # truncation=False as in qwen-asr's own processor: Whisper's default cuts every clip at 30 s.
         feats = self.processor.feature_extractor(
-            list(wavs), sampling_rate=16000, return_tensors="np", padding=True
+            list(wavs), sampling_rate=16000, return_tensors="np", padding=True, truncation=False
         )
         arr = np.asarray(feats["input_features"], dtype=np.float32)
         if arr.ndim == 2:
