@@ -126,5 +126,80 @@ class StaticCodecTest(unittest.TestCase):
         static.assert_not_called()
         self.assertEqual(original.call_args.args[0].shape[-1], 384)
 
+
+class _CausalDecoder:
+    """Each sample is its frame's code plus the previous frame's, so a cut without context shows."""
+
+    total_upsample = 4
+
+    def __init__(self):
+        self.widths = []
+
+    def __call__(self, codes):
+        self.widths.append(int(codes.shape[-1]))
+        row = codes[0, 0].astype(np.float32)
+        prev = np.concatenate(([0.0], row[:-1])).astype(np.float32)
+        return np.repeat(row + prev, self.total_upsample)[None, None]
+
+
+class WholeSentenceWindowTest(unittest.TestCase):
+    def test_every_window_fits_one_small_bucket(self):
+        from wrapper.caps.tts_ov import _windowed_chunked_decode
+
+        decoder = _CausalDecoder()
+        codes = np.arange(1, 1201, dtype=np.int64).reshape(1, 1, -1)
+        wav = _windowed_chunked_decode(decoder)(codes)
+        self.assertTrue(all(w <= 128 for w in decoder.widths))
+        self.assertEqual(decoder.widths[0], 128)
+        self.assertEqual(wav.shape[-1], 1200 * 4)
+
+    def test_the_joined_wave_matches_one_decode(self):
+        from wrapper.caps.tts_ov import _windowed_chunked_decode
+
+        codes = np.arange(1, 501, dtype=np.int64).reshape(1, 1, -1)
+        whole = _CausalDecoder()(codes)
+        windowed = _windowed_chunked_decode(_CausalDecoder())(codes)
+        np.testing.assert_array_equal(windowed, whole)
+
+    def test_each_later_window_carries_the_attention_window_of_context(self):
+        from wrapper.caps.tts_ov import _WHOLE_CONTEXT, _windowed_chunked_decode
+
+        seen = []
+
+        class Decoder(_CausalDecoder):
+            def __call__(self, codes):
+                seen.append(codes[0, 0].tolist())
+                return super().__call__(codes)
+
+        codes = np.arange(1, 301, dtype=np.int64).reshape(1, 1, -1)
+        _windowed_chunked_decode(Decoder())(codes)
+        self.assertEqual(seen[0][0], 1)
+        for window in seen[1:]:
+            self.assertGreaterEqual(len(window), _WHOLE_CONTEXT)
+        self.assertEqual(seen[1][0], 128 - _WHOLE_CONTEXT + 1)
+
+    def test_a_short_sentence_is_one_window(self):
+        from wrapper.caps.tts_ov import _windowed_chunked_decode
+
+        decoder = _CausalDecoder()
+        codes = np.arange(1, 41, dtype=np.int64).reshape(1, 1, -1)
+        wav = _windowed_chunked_decode(decoder)(codes)
+        self.assertEqual(decoder.widths, [40])
+        self.assertEqual(wav.shape[-1], 40 * 4)
+
+    def test_install_replaces_chunked_decode(self):
+        import os
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from wrapper.caps import tts_ov
+
+        decoder = SimpleNamespace(forward=lambda codes: codes, chunked_decode=None, total_upsample=4)
+        ov = SimpleNamespace(codec_decoder=None, model=SimpleNamespace(
+            speech_tokenizer=SimpleNamespace(model=SimpleNamespace(decoder=decoder))))
+        with patch.dict(os.environ, {"OLARES_GPU_MODE": "intel-gpu"}):
+            tts_ov._install_codec_buckets(ov)
+        self.assertTrue(getattr(decoder.chunked_decode, "_windowed", False))
+
+
 if __name__ == "__main__":
     unittest.main()

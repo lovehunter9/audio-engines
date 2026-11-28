@@ -53,6 +53,38 @@ def _bucketing_forward(orig):
     return forward
 
 
+# Whole-sentence decode in stream-sized windows. qwen_tts decodes 300 new frames per window, which
+# the buckets pad to 384; on a B70 that window alone took the codec from ~3.3 to ~7.8 GiB.
+# 72 frames of left context is the codec's sliding attention window (upstream gives 25).
+_WHOLE_CONTEXT = 72
+_WHOLE_WINDOW = 128
+
+
+def _windowed_chunked_decode(decoder):
+    """Drop-in for the decoder's chunked_decode: every window fits one 128-frame bucket."""
+
+    def chunked_decode(codes, chunk_size=None, left_context_size=None):
+        total = int(codes.shape[-1])
+        upsample = int(decoder.total_upsample)
+        wavs = []
+        start = 0
+        while start < total:
+            context = min(_WHOLE_CONTEXT, start)
+            end = min(start + _WHOLE_WINDOW - context, total)
+            wav = decoder(codes[..., start - context:end])
+            wavs.append(wav[..., context * upsample:])
+            start = end
+        if len(wavs) == 1:
+            return wavs[0]
+        if hasattr(wavs[0], "detach"):
+            import torch
+            return torch.cat(wavs, dim=-1)
+        return np.concatenate(wavs, axis=-1)
+
+    chunked_decode._windowed = True
+    return chunked_decode
+
+
 def _static_codec_forward(part):
     compiled = None
     shape = None
@@ -90,7 +122,9 @@ def _install_codec_buckets(ov):
     if part is not None and (os.environ.get("OLARES_GPU_MODE") or "").strip().lower() == "intel":
         forward = _static_codec_forward(part)
     decoder.forward = _bucketing_forward(forward)
-    log.info("codec decode buckets %s", ",".join(str(b) for b in _CODEC_BUCKETS))
+    decoder.chunked_decode = _windowed_chunked_decode(decoder)
+    log.info("codec decode buckets %s; whole-sentence windows %d with %d frames of context",
+             ",".join(str(b) for b in _CODEC_BUCKETS), _WHOLE_WINDOW, _WHOLE_CONTEXT)
 
 
 def _device():
