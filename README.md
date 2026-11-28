@@ -231,6 +231,7 @@ passes. For the same reason the build's final import check must go **through**
 | `diarasr-xpu` | `beclab/audio-diarasr-xpu` | same as `diarasr` | the same transformers code on PyTorch XPU, for discrete Intel Arc (amd64 only); not for iGPU | in progress |
 | `diarasr-sgl` | `beclab/audio-diarasr-sgl` | same as `diarasr` | MOSS-Transcribe-Diarize on SGLang-Omni in a child process, DFlash2 speculative decoding (amd64 only) | in progress |
 | `diarasr-sgl-xpu` | `beclab/audio-diarasr-sgl-xpu` | same as `diarasr` | SGLang-Omni's XPU build with the `intel_xpu` attention backend, for discrete Intel Arc (amd64 only) | in progress |
+| `moss-preview-sgl-xpu` | `beclab/audio-moss-preview-sgl-xpu` | `stt`, `stt_stream` | MOSS-Transcribe-preview-2B (English) on SGLang XPU in a child process, NGRAM speculation, for discrete Intel Arc (amd64 only) | in progress |
 | `torchasr` | `beclab/audio-torchasr` | `stt` (single / batch segments) | FireRedASR2-AED or MiMo-V2.5-ASR from pinned upstream source, in-process PyTorch (amd64 only) | in progress |
 | `pyannote` | `beclab/audio-pyannote` | `vad`, `diar`, `speaker_embed`, `enhance` | pyannote / speechbrain / silero (torch) | validated |
 | `speakrs` | `beclab/audio-speakrs` | `diar` | speakrs: pyannote community-1 in Rust, on ONNX Runtime (child process) | validated |
@@ -635,6 +636,25 @@ The CUDA base patches SGLang-Omni (`bases/diarasr-sgl/patches/`) so a stage proc
 hands data to another process skips its CUDA IPC prewarm. Under HAMi time slicing every
 allocation is managed memory, which has no IPC handle, and the unconditional prewarm failed
 MOSS's single terminal stage before it loaded. The deps build asserts that MOSS still skips it.
+
+**`moss-preview-sgl-xpu` (`preview_sgl`).** MOSS-Transcribe-preview-2B, English only, for live
+voice on discrete Intel Arc. The model is not in SGLang: `wrapper/sglang_ext/moss_preview_sgl`
+is loaded into plain SGLang through its external-model hooks (`SGLANG_EXTERNAL_MODEL_PACKAGE`,
+`SGLANG_EXTERNAL_MM_PROCESSOR_PACKAGE`), so no remote code runs. The wrapper writes a model
+directory whose config is the decoder's plus `audio_config`, starts `sglang.launch_server` as a
+child process group (`intel_xpu` attention, page 64, XPU graphs for batch 1 and 2, NGRAM
+speculation with 8 draft tokens), and warms the encoder once per count of 1 s windows up to 30.
+The engine child runs with `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` at
+1: on a 32-core host the mel and bf16 cast in its tokenizer process otherwise fight over thread
+pools and add 40-90 ms to clips over 5 s.
+
+`stt` reads an upload 30 s at a time (`--max-audio-seconds`, default 600, refuses longer ones),
+cutting at the quietest 100 ms of the last 5 s before each limit. `stt_stream` re-reads the take
+from its start every `chunk_ms` (at least 0.5 s) for partials; `flush` waits for the step in
+flight and reads once more, and the take rolls into a new piece at 28 s. The KV pool is
+`--max-total-tokens 2048` with `--max-running-requests 2`, two 30 s pieces, so the engine fits
+a 7Gi HAMi slice (6.9 GiB measured with two in flight). On an Arc Pro B70: flush p50 64 ms,
+p90 79 ms; a 10 s upload under 100 ms.
 
 **`dasheng`.** A diffusion transformer, so almost none of the reflexes from the
 other bases apply: no KV cache, no autoregression, and `generate()` denoises a

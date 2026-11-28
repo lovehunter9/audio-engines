@@ -36,6 +36,11 @@ BASES = {
     "diarasr-sgl-xpu": [
         (("stt", "diar"), "diar_sgl"),
     ],
+    # MOSS-Transcribe-preview-2B (English) on SGLang XPU: offline stt and the stt_stream socket,
+    # one child engine re-reading the take on every step.
+    "moss-preview-sgl-xpu": [
+        (("stt", "stt_stream"), "preview_sgl"),
+    ],
     # Recognisers that ship as a research repo plus PyTorch weights (FireRedASR2-AED, MiMo-V2.5-ASR).
     "torchasr": [
         (("stt",), "torch_asr"),
@@ -142,6 +147,7 @@ FAMILIES = {
     "whisper_ov": "whisper",
     "diar_asr": "speaker-attributed-asr",
     "diar_sgl": "speaker-attributed-asr",
+    "preview_sgl": "moss-transcribe-preview",
     "torch_asr": "speech-recognition",
     "vad": "silero-vad",
     "diar": "pyannote",
@@ -455,6 +461,10 @@ for _el_mod in ("firered", "breeze"):
          "OpenAI clone: multipart file + input + ref_text, audio back, voice not saved", True),
     )
 
+_MOUNTS[("preview_sgl", "stt")] = [
+    ("POST", "/v1/audio/transcriptions", "Offline transcription (one clip)", True),
+]
+_MOUNTS[("preview_sgl", "stt_stream")] = list(_MOUNTS[("stt_stream", "stt_stream")])
 _MOUNTS[("diar_sgl", "stt")] = list(_MOUNTS[("diar_asr", "stt")])
 _MOUNTS[("diar_sgl", "diar")] = list(_MOUNTS[("diar_asr", "diar")])
 
