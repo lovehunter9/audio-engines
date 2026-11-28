@@ -33,6 +33,8 @@ EXPECTED_CAPABILITY_ENDPOINTS = {
     ("diar_sgl", "stt", "POST", "/v1/audio/transcriptions"): {"async_supported": True},
     ("diar_sgl", "diar", "POST", "/v1/audio/diarization"): {"async_supported": True},
     ("torch_asr", "stt", "POST", "/v1/audio/transcriptions"): {"async_supported": True},
+    ("preview_sgl", "stt", "POST", "/v1/audio/transcriptions"): {"async_supported": True},
+    ("preview_sgl", "stt_stream", "WS", "/v1/audio/stream"): {"async_supported": False},
     # Same capability, same route, different engine: speakrs serves diar from its own image.
     ("diar_speakrs", "diar", "POST", "/v1/audio/diarization"): {"async_supported": True},
     ("diar_stream", "diar_stream", "WS", "/v1/audio/diarize/stream"): {

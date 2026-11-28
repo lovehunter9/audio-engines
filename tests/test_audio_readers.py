@@ -117,6 +117,8 @@ class WhoMeasuresWhat(unittest.TestCase):
         "diar_sgl": (("Bounds",), "shared upload guard; an unmeasured clip skips the KV-pool "
                                   "check and SGLang refuses it if it does not fit"),
         "embed": (("Bounds",), "shared upload guard"),
+        "preview_sgl": (("Bounds",), "shared upload guard; an unmeasured clip is still read 30 s "
+                                     "at a time, so it never outgrows the KV pool"),
         "enhance": (("Bounds",), "shared upload guard"),
         "vad": (("Bounds",), "shared upload guard"),
         "tts_el": (("audioio.wav_seconds", "audioio.probe_seconds"),

@@ -115,7 +115,8 @@ def gpu_metrics_text(nvml_fallback=False, torch_probe=True):
     if not present:
         # ov has no CUDA and must not ask NVML; /dev/dri means the chart mounted Intel, used/total stay 0.
         if (os.environ.get("AUDIO_BASE") or "").strip() in (
-                "ov", "whisperov", "enhanceov", "nemotron-ov", "diarasr-sgl-xpu"):
+                "ov", "whisperov", "enhanceov", "nemotron-ov", "diarasr-sgl-xpu",
+                "moss-preview-sgl-xpu"):
             present = 1 if os.path.exists("/dev/dri") else 0
         elif nvml_fallback:
             # torch is absent or saw no device; ask NVML before reporting zeros.
