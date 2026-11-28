@@ -57,15 +57,34 @@ def memory_fraction(reserve=0.85, lo=0.1, hi=0.9):
     return min(hi, max(lo, quota * reserve / visible))
 
 
-def process_vram_bytes(proc="/proc/self"):
-    """Device-local memory this process holds on an Intel card, from the DRM fdinfo the xe and i915
-    drivers publish; None when no open DRM client reports any. Every fd on one client repeats the
-    client's figure, so clients are counted once. This is what HAMi-core charges on a sliced Arc."""
-    fd_dir = os.path.join(proc, "fdinfo")
+def drm_fds(proc="/proc/self"):
+    """The descriptors of `proc` that are open on a DRM device, as their names under fd/."""
+    fd_dir = os.path.join(proc, "fd")
     try:
         names = os.listdir(fd_dir)
     except OSError:
-        return None
+        return []
+    out = []
+    for name in names:
+        try:
+            if os.readlink(os.path.join(fd_dir, name)).startswith("/dev/dri/"):
+                out.append(name)
+        except OSError:
+            continue
+    return out
+
+
+def process_vram_bytes(proc="/proc/self", names=None):
+    """Device-local memory this process holds on an Intel card, from the DRM fdinfo the xe and i915
+    drivers publish; None when no open DRM client reports any. Every fd on one client repeats the
+    client's figure, so clients are counted once. This is what HAMi-core charges on a sliced Arc.
+    `names` (from `drm_fds`) limits the read to those descriptors, for a caller sampling often."""
+    fd_dir = os.path.join(proc, "fdinfo")
+    if names is None:
+        try:
+            names = os.listdir(fd_dir)
+        except OSError:
+            return None
     clients = {}
     for name in names:
         client = kib = None
