@@ -227,9 +227,20 @@ class Engine:
         self.parallel_encode = parallel_encode
         self._enc_names = _input_names(encoder)
         self._dec_names = _input_names(decoder)
+        # (ir_dir, cache_dir) when built by `load`, which is what `_rebuild` compiles from.
+        self._compile_args = None
+        self.rebuilds = 0
 
     @classmethod
     def load(cls, ir_dir, src_dir, device, cache_dir, parallel_encode=True):
+        encoder, decoder = cls._compile(ir_dir, device, cache_dir, parallel_encode)
+        processor = _load_processor(src_dir)
+        eng = cls(encoder, decoder, processor, device, parallel_encode=parallel_encode)
+        eng._compile_args = (ir_dir, cache_dir)
+        return eng
+
+    @staticmethod
+    def _compile(ir_dir, device, cache_dir, parallel_encode):
         """`parallel_encode` compiles the encoder for THROUGHPUT so a group's clips encode side
         by side. Each of its streams keeps buffers for the longest clip it has seen, and
         `release_memory` does not get them back: on a B70, 0.6B with 90 s pieces peaked at 3.9 GiB
@@ -272,8 +283,40 @@ class Engine:
                 "Qwen3-ASR decoder IR is missing the lm_head MatMul; "
                 "refusing a compile that materializes [B,S,V] logits")
         decoder = core.compile_model(dec_m, device, props)
-        processor = _load_processor(src_dir)
-        return cls(encoder, decoder, processor, device, parallel_encode=parallel_encode)
+        return encoder, decoder
+
+    def _rebuild(self):
+        """Compile the encoder and decoder again, from the compile cache.
+
+        🔴 A failed infer poisons the compiled model, not just its request. On a B70 a decode of
+        60 clips refused by HAMi-core left batch 60 behind: every later decode of 5 failed shape
+        inference ("Broadcast ... Expecting either 1 or 5. Got 60") on fresh requests, after
+        `release_memory`, and after `reset_state`; in the server, groups whose shapes happened to
+        line up decoded garbage instead. Only a new compile gave the same text as before the
+        refusal. The old models go first: a slice has no room for two copies of the weights."""
+        import gc
+
+        if self._compile_args is None:
+            return False
+        ir_dir, cache_dir = self._compile_args
+        try:
+            self.release_memory()
+        except Exception:
+            pass
+        self.encoder = self.decoder = None
+        gc.collect()
+        from .ov_compile_lock import gpu_compile
+
+        t0 = time.monotonic()
+        with gpu_compile(self.device):
+            encoder, decoder = self._compile(ir_dir, self.device, cache_dir, self.parallel_encode)
+        self.encoder, self.decoder = encoder, decoder
+        self._enc_names = _input_names(encoder)
+        self._dec_names = _input_names(decoder)
+        self.rebuilds += 1
+        print("[ov-asr] recompiled encoder and decoder in %.1fs after a failed infer (%d so far)"
+              % (time.monotonic() - t0, self.rebuilds), flush=True)
+        return True
 
     def release_memory(self):
         """Hand back the GPU buffers the plugin keeps for shapes already run. With one encoder
@@ -305,6 +348,22 @@ class Engine:
         return self._generate([clip], text_prompt, max_new_tokens)[0]
 
     def _generate(self, clips, text_prompt, max_new_tokens):
+        if self.decoder is None:
+            # The rebuild after an earlier failure failed too; try again before using the models.
+            self._rebuild()
+        try:
+            return self._generate_once(clips, text_prompt, max_new_tokens)
+        except Exception as e:
+            # The caller sees the failure as it was (a refusal still reads as one); the next call
+            # gets clean models.
+            try:
+                self._rebuild()
+            except Exception as rebuild_error:
+                print("[ov-asr] could not recompile after a failed infer (%s); the next call "
+                      "tries again" % rebuild_error, flush=True)
+            raise e
+
+    def _generate_once(self, clips, text_prompt, max_new_tokens):
         import numpy as np
 
         wavs = [np.asarray(c, dtype=np.float32).reshape(-1) for c in clips]

@@ -15,7 +15,7 @@ from .. import tasks
 from ..batch import parse_segments
 from .. import cgroup
 from .. import grouping
-from ..gpu import is_out_of_memory, mount_metrics, memory_fraction, process_vram_bytes
+from ..gpu import drm_fds, is_out_of_memory, mount_metrics, memory_fraction, process_vram_bytes
 from ..contract import register, EngineArgs
 from ..audioio import pcm16_to_float32, resample_linear
 from ..runtime import Runtime
@@ -690,6 +690,49 @@ def _vram_reading():
     return held, _vram_peak[0]
 
 
+#: How often a call in flight on an Arc samples the card for its peak. Each sample reads the few
+#: DRM descriptors only, tens of microseconds; the buffers being looked for live for the length of
+#: an infer, hundreds of milliseconds.
+ARC_PEAK_SAMPLE_SECONDS = 0.01
+
+
+class _ArcPeakSampler:
+    """While a call runs on an Arc, keep reading the card so `_vram_peak` sees the call's peak.
+
+    🔴 The readings before and after a call only see its peak when the runtime keeps what the call
+    freed. NEO's device allocation cache did, and libvxpu's driver accounting turns it off (freed
+    memory kept counting against the slice). With it off a call hands everything back before it
+    returns: on a B70 the calibration then read 131 MB for a call the cached reading put at 288,
+    the first plan came out 2.3x too big, and HAMi-core refused it."""
+
+    def __init__(self):
+        self._stop = threading.Event()
+        self._thread = None
+
+    def __enter__(self):
+        if not _arc():
+            return self
+        names = drm_fds()
+        if not names:
+            return self
+
+        def run():
+            while not self._stop.wait(ARC_PEAK_SAMPLE_SECONDS):
+                held = process_vram_bytes(names=names)
+                if held is not None and held > _vram_peak[0]:
+                    _vram_peak[0] = held
+
+        self._thread = threading.Thread(target=run, name="arc-peak", daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        if self._thread is not None:
+            self._stop.set()
+            self._thread.join()
+        return False
+
+
 def _memory_reading():
     """(allocated now, peak so far) in bytes, or None where there is no counter to read."""
     try:
@@ -1209,7 +1252,8 @@ def _measure_at_load():
             measuring = _is_ov()
             _ov_measure_batch = measuring
             try:
-                _offline_transcribe_many(clips)
+                with _ArcPeakSampler():
+                    _offline_transcribe_many(clips)
             finally:
                 _ov_measure_batch = False
         else:
@@ -1667,8 +1711,9 @@ _is_oom = is_out_of_memory
 def _call_group(group, language=None, context=""):
     """One generate() for a whole group, and the measurement that sizes the next one."""
     reading = _memory_reading()
-    pairs = _offline_transcribe_many([c for _i, c, _s in group], language=language,
-                                     context=context)
+    with _ArcPeakSampler():
+        pairs = _offline_transcribe_many([c for _i, c, _s in group], language=language,
+                                         context=context)
     padded = grouping.padded_seconds([s for _i, _c, s in group])
     # 🔴 Before the measurement and not inside it: a machine with no counter still has to be able
     # to clear a streak, or its ceiling doubles away from a card that is perfectly healthy.

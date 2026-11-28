@@ -1669,6 +1669,78 @@ class ArcSliceTest(unittest.TestCase):
             m._call_group([(0, None, 10.0)])
         self.assertEqual(seen, [1500 * 2 ** 20])
 
+    def test_drm_fds_are_the_descriptors_open_on_dri(self):
+        import tempfile
+        from wrapper import gpu
+
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "fd"))
+            for name, target in {"3": "/dev/dri/renderD128", "4": "/tmp/model.bin",
+                                 "5": "/dev/dri/card0"}.items():
+                os.symlink(target, os.path.join(root, "fd", name))
+            self.assertEqual(sorted(gpu.drm_fds(root)), ["3", "5"])
+        self.assertEqual(gpu.drm_fds("/nonexistent-proc"), [])
+
+    def test_vram_reads_only_the_descriptors_named(self):
+        import tempfile
+        from wrapper import gpu
+
+        drm = "drm-driver:\txe\ndrm-client-id:\t%s\ndrm-total-vram0:\t%d KiB\n"
+        with tempfile.TemporaryDirectory() as root:
+            _fdinfo(root, {"3": drm % ("7", 1024), "5": drm % ("9", 2048)})
+            self.assertEqual(gpu.process_vram_bytes(root, names=["3"]), 2 ** 20)
+
+    def _peak_while(self, m, arc=True):
+        """A call that holds 4000 MiB only while it runs, 3000 before and after, as one does
+        with NEO's allocation cache off; returns what `_observe` was handed."""
+        import time as _time
+
+        m._resting_bytes = 2000 * 2 ** 20
+        m._vram_peak[0] = 3000 * 2 ** 20
+        inside = []
+        seen = []
+
+        def held(names=None):
+            return (4000 if inside else 3000) * 2 ** 20
+
+        def call(clips, **_kw):
+            inside.append(True)
+            _time.sleep(0.05)
+            inside.clear()
+            return [("x", "")]
+
+        with mock.patch.object(m, "ARC_PEAK_SAMPLE_SECONDS", 0.002), \
+                mock.patch.object(m, "_arc", lambda: arc), \
+                mock.patch.object(m, "drm_fds", lambda: ["3"]), \
+                mock.patch.object(m, "process_vram_bytes", held), \
+                mock.patch.object(m, "_offline_transcribe_many", call), \
+                mock.patch.object(m, "_drop_cache", lambda: None), \
+                mock.patch.object(m, "_observe", lambda padded, used: seen.append(used)):
+            m._call_group([(0, None, 10.0)])
+        return seen
+
+    def test_a_call_in_flight_is_sampled_for_its_peak(self):
+        # With the cache off, readings before and after a B70 call saw 131 MB of a 288 MB call;
+        # the first plan was 2.3x too big and refused.
+        m = self._arc()
+        self.assertEqual(self._peak_while(m), [2000 * 2 ** 20])
+
+    def test_off_an_arc_nothing_is_sampled(self):
+        m = self._arc()
+        m._vram_peak[0] = 3000 * 2 ** 20
+        started = []
+        real = m.threading.Thread
+
+        def thread(*a, **kw):
+            started.append(kw.get("name"))
+            return real(*a, **kw)
+
+        with mock.patch.object(m.threading, "Thread", thread), \
+                mock.patch.object(m, "_arc", lambda: False):
+            with m._ArcPeakSampler():
+                pass
+        self.assertEqual(started, [])
+
     def test_no_card_reading_keeps_the_container_account(self):
         m = self._arc()
         m._resting_bytes = 0

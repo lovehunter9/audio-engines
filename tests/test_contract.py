@@ -1307,6 +1307,77 @@ class OpenVINOModeTest(unittest.TestCase):
         waited = {k for what, k in log if what == "wait"}
         self.assertEqual(waited, {0, 1, 2})
 
+    def _rebuild_engine(self, compile_side_effect=None):
+        """An Engine built by a patched `load` (CPU, so no compile lock), and the patch that
+        counts its recompiles."""
+        from wrapper import ov_asr_batch as m
+
+        made = []
+
+        def compile_(ir_dir, device, cache_dir, parallel_encode):
+            if compile_side_effect is not None:
+                effect = compile_side_effect.pop(0) if compile_side_effect else None
+                if isinstance(effect, Exception):
+                    raise effect
+            pair = (types.SimpleNamespace(inputs=[], tag="enc%d" % len(made)),
+                    types.SimpleNamespace(inputs=[], tag="dec%d" % len(made)))
+            made.append((ir_dir, device, cache_dir, parallel_encode))
+            return pair
+
+        patcher = mock.patch.object(m.Engine, "_compile", staticmethod(compile_))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with mock.patch.object(m, "_load_processor", lambda src: "proc"):
+            eng = m.Engine.load("/ir", "/src", "CPU", "/cache", parallel_encode=False)
+        return m, eng, made
+
+    def test_ov_load_keeps_what_a_rebuild_compiles_from(self):
+        _m, eng, made = self._rebuild_engine()
+        self.assertEqual(made, [("/ir", "CPU", "/cache", False)])
+        self.assertEqual(eng._compile_args, ("/ir", "/cache"))
+        self.assertEqual(eng.processor, "proc")
+
+    def test_ov_a_failed_infer_recompiles_then_raises_the_same_error(self):
+        # A refused decode poisoned the compiled decoder on a B70: later groups failed shape
+        # inference or decoded garbage until a new compile.
+        _m, eng, made = self._rebuild_engine()
+        refused = RuntimeError("[CL ext] Can not allocate 1 bytes for USM Device. ptr: 0, error: -5")
+        with mock.patch.object(eng, "_generate_once", side_effect=refused):
+            with self.assertRaises(RuntimeError) as got:
+                eng._generate([object()], "prompt", 8)
+        self.assertIs(got.exception, refused)
+        self.assertEqual(len(made), 2)
+        self.assertEqual((eng.encoder.tag, eng.decoder.tag), ("enc1", "dec1"))
+        self.assertEqual(eng.rebuilds, 1)
+        with mock.patch.object(eng, "_generate_once", return_value=["ok"]):
+            self.assertEqual(eng._generate([object()], "prompt", 8), ["ok"])
+        self.assertEqual(len(made), 2)
+
+    def test_ov_a_failed_rebuild_keeps_the_infer_error_and_retries_next_call(self):
+        _m, eng, made = self._rebuild_engine(compile_side_effect=[None, MemoryError("no room")])
+        refused = RuntimeError("[CL ext] Can not allocate 1 bytes for USM Device. ptr: 0, error: -5")
+        with mock.patch.object(eng, "_generate_once", side_effect=refused):
+            with self.assertRaises(RuntimeError) as got:
+                eng._generate([object()], "prompt", 8)
+        self.assertIs(got.exception, refused)
+        self.assertIsNone(eng.decoder)
+        with mock.patch.object(eng, "_generate_once", return_value=["ok"]):
+            self.assertEqual(eng._generate([object()], "prompt", 8), ["ok"])
+        self.assertEqual(eng.decoder.tag, "dec1")
+        self.assertEqual(eng.rebuilds, 1)
+
+    def test_ov_an_engine_not_built_by_load_does_not_rebuild(self):
+        from wrapper import ov_asr_batch as m
+
+        eng = m.Engine(types.SimpleNamespace(inputs=[]), types.SimpleNamespace(inputs=[]),
+                       None, "CPU")
+        with mock.patch.object(m.Engine, "_compile") as compile_, \
+                mock.patch.object(eng, "_generate_once", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                eng._generate([object()], "prompt", 8)
+        compile_.assert_not_called()
+        self.assertEqual(eng.rebuilds, 0)
+
     def test_ov_keep_last_token_logits_slices_lm_head(self):
         try:
             import openvino as ov
