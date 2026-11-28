@@ -479,9 +479,39 @@ missing IR is exported once with `optimum-cli` and reused. That one engine serve
 every request: a single clip, a `--batch-max-spans` group (each clip encoded, then
 one greedy decode after reshaping the decoder IR so `encoder_hidden_states` is not
 frozen at batch=1; a group that fails or collapses to filler goes again one clip at
-a time), and the stream. GenAI's `ASRPipeline` is not loaded: it takes no text
+a time, except a group the card refused, which goes back to the planner), and the
+stream. On a discrete Arc (`intel-gpu`) a batch is sized against the slice HAMi-core
+enforces (`CUDA_DEVICE_MEMORY_LIMIT_0`) minus the video memory the model holds at
+rest (DRM fdinfo `drm-total-vram0`, read at load), and each call's cost is counted
+from that same reading at rest. Not from the live figure: after a batch it is mostly
+the plugin's pool, which the next call reuses; counted from it, a call measured at
+0.35x and the next, bigger one was refused. A span under 4 s is priced at 16 s,
+because a group of such spans is encoded at that floor (45 spans of 2.9 s are 720
+padded seconds, not 130). The container's RAM, which is what an iGPU spends, says
+nothing about an Arc's card: sized off it, 100 spans went as one call that a 3.5 GiB
+slice refused every time. OpenVINO's refusal (`[CL ext] Can not allocate ...
+error: -5`) counts as the card refusing, so it lowers the ceiling as a CUDA OOM does,
+and a group the card refused is never retried one clip at a time inside the engine.
+⚠️ This sizing is deliberately pessimistic. `drm-total-vram0` is not what HAMi-core
+charges: it also counts the kernels compiled per shape and the driver's own buffers,
+and leaves out shared USM, which HAMi charges. A B70 at 3.5 GiB therefore runs 100
+short spans in ~20 s with no refusals, where a refused call is worse than slow: the
+calls after one in the same request came back garbled (11 of 100 spans). It goes back
+to sizing by what HAMi-core actually charges once that can be read. GenAI's `ASRPipeline` is not loaded: it takes no text
 prefix, so it could never stream, and beside the engine it held a second copy of
-the weights on the card. `stt_stream` runs
+the weights on the card. A clip or span longer than `--ov-max-input-seconds`
+(default 90; `0` never cuts) is cut at the quietest point near each boundary,
+with qwen-asr's own `split_audio_into_chunks`, and decoded a piece at a time: the
+encoder takes a clip whole, so without the cut the peak grows with the audio
+(0.6B on a B70: ~3.4 GiB at 180 s, out of a 4.5 GiB grant at 540 s). Pieces are
+joined as qwen-asr joins them on CUDA. On a discrete Arc (`intel-gpu`) the
+encoder is compiled for LATENCY, one stream, and the engine hands back the
+buffers it keeps per shape (`CompiledModel.release_memory`) after every piece and
+every group: under THROUGHPUT each stream keeps buffers for the longest clip it
+has seen and releasing does not get them back. 0.6B on a B70, 540 and 900 s in
+90 s pieces: peaks up to 3.9 GiB under THROUGHPUT, 4.0 with one stream and no
+release, 3.2 with both. An iGPU keeps
+THROUGHPUT, so a group's clips encode side by side. `stt_stream` runs
 the same algorithm as the `qwen` base, which is qwen-asr's own streaming: every
 chunk, the whole audio so far is decoded again under the text already decoded
 (minus its last five tokens), and a `partial` goes out while audio is still
