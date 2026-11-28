@@ -57,6 +57,49 @@ def memory_fraction(reserve=0.85, lo=0.1, hi=0.9):
     return min(hi, max(lo, quota * reserve / visible))
 
 
+def process_vram_bytes(proc="/proc/self"):
+    """Device-local memory this process holds on an Intel card, from the DRM fdinfo the xe and i915
+    drivers publish; None when no open DRM client reports any. Every fd on one client repeats the
+    client's figure, so clients are counted once. This is what HAMi-core charges on a sliced Arc."""
+    fd_dir = os.path.join(proc, "fdinfo")
+    try:
+        names = os.listdir(fd_dir)
+    except OSError:
+        return None
+    clients = {}
+    for name in names:
+        client = kib = None
+        try:
+            with open(os.path.join(fd_dir, name)) as f:
+                for line in f:
+                    key, _, value = line.partition(":")
+                    if key == "drm-client-id":
+                        client = value.strip()
+                    elif key == "drm-total-vram0":
+                        kib = value.split()[0] if value.split() else None
+        except OSError:
+            continue
+        if client is None or kib is None:
+            continue
+        try:
+            clients[client] = int(kib) * 1024
+        except ValueError:
+            continue
+    return sum(clients.values()) if clients else None
+
+
+def is_out_of_memory(e):
+    """Whether the device refused an allocation, as opposed to the engine refusing the input.
+    OpenVINO's GPU plugin says it as `[CL ext] Can not allocate N bytes for USM Device ... error:
+    -5`, the -5 being CL_OUT_OF_RESOURCES, with neither phrase the CUDA side uses."""
+    if type(e).__name__.lower().replace("_", "").startswith("outofmemory"):
+        return True
+    msg = str(e).lower()
+    return ("out of memory" in msg or "cuda oom" in msg
+            or "cl_out_of_resources" in msg or "out of resources" in msg
+            or ("can not allocate" in msg and "error: -5" in msg))
+
+
 def _nvml_stats():
     """(used, total, util) straight from NVML, or None when there is no device to ask.
 

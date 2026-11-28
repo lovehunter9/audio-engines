@@ -15,7 +15,7 @@ from .. import tasks
 from ..batch import parse_segments
 from .. import cgroup
 from .. import grouping
-from ..gpu import mount_metrics, memory_fraction
+from ..gpu import is_out_of_memory, mount_metrics, memory_fraction, process_vram_bytes
 from ..contract import register, EngineArgs
 from ..audioio import pcm16_to_float32, resample_linear
 from ..runtime import Runtime
@@ -135,6 +135,10 @@ REPETITION_ON, REPETITION_OVERRIDE, _REP_NOTE = repetition_request(_args)
 # OpenVINO (`AUDIO_BASE=ov`) only; claimed so a leftover `--device` is not a silent typo. The qwen/vLLM load never reads these.
 OV_DEVICE = _args.text("--device", "")
 OV_MAX_NEW_TOKENS = _args.count("--max-new-tokens", 256)
+# OpenVINO encodes a clip in one piece, so its peak grows with the clip: 0.6B on a B70 took
+# ~3.4 GiB at 180 s and ran out of a 4.5 GiB grant at 540 s. Longer audio is cut into pieces
+# this long at the quietest point near each cut, as qwen-asr does on CUDA. 0 never cuts.
+OV_MAX_INPUT_SEC = max(0.0, _args.number("--ov-max-input-seconds", 90.0))
 # 🔴 Every flag has to be READ before this line: warn_unclaimed reports whatever is not yet
 # claimed. Seen once: a flag read below this line was honoured and reported discarded at once.
 _args.warn_unclaimed(log)
@@ -320,7 +324,10 @@ def _load_ov():
     with gpu_compile(device):
         from .. import ov_asr_batch
 
-        _state["ov_batch"] = ov_asr_batch.Engine.load(model_dir, src, device, cache)
+        # A discrete Arc is sliced by HAMi, where each extra encoder stream is memory the slice
+        # has to declare; an iGPU shares system memory, and there the streams are the speed.
+        _state["ov_batch"] = ov_asr_batch.Engine.load(
+            model_dir, src, device, cache, parallel_encode=_gpu_mode() != "intel-gpu")
         _state["backend"] = "openvino"
         _say_repetition_once()
         _warmup()
@@ -374,10 +381,59 @@ def _ov_generate_many(clips, language=None, context=""):
             raise RuntimeError("openvino batch collapsed to filler")
         return pairs
     except Exception as e:
-        if _ov_measure_batch:
+        # A refused allocation is about the group's size, which only the planner can change.
+        if _ov_measure_batch or _is_oom(e):
             raise
         log.warning("openvino group of %d failed (%s); one clip at a time", len(clips), e)
         return [run([clip])[0] for clip in clips]
+
+
+def _ov_pieces(clip):
+    """`clip` as the pieces it is decoded in on OpenVINO: itself when it fits OV_MAX_INPUT_SEC,
+    else qwen-asr's own cut, which concatenates back to the clip with no gap or overlap."""
+    import numpy as np
+
+    wav = np.asarray(clip, dtype=np.float32).reshape(-1)
+    if OV_MAX_INPUT_SEC <= 0 or len(wav) <= OV_MAX_INPUT_SEC * 16000:
+        return [clip]
+    from qwen_asr.inference.utils import split_audio_into_chunks
+
+    return [piece for piece, _offset in split_audio_into_chunks(wav, 16000, OV_MAX_INPUT_SEC)]
+
+
+def _join_pieces(pairs):
+    """(text, language) per piece -> one, the way qwen-asr joins the pieces it cut on CUDA."""
+    from qwen_asr.inference.utils import merge_languages
+
+    return ("".join(t for t, _l in pairs).strip(), merge_languages([lang for _t, lang in pairs]))
+
+
+def _ov_transcribe(audio, language=None, context=""):
+    """One clip on OpenVINO, a piece at a time, so the peak is one piece's whatever its length."""
+    pieces = _ov_pieces(audio)
+    if len(pieces) == 1:
+        return _ov_generate_many([audio], language=language, context=context)[0]
+    pairs = []
+    for p in pieces:
+        pairs.append(_ov_generate_many([p], language=language, context=context)[0])
+        # Each piece is a new shape; the plugin keeps buffers for every one until told.
+        _drop_cache()
+    return _join_pieces(pairs)
+
+
+def _ov_split_spans(spans):
+    """[(index, clip, seconds)] -> (pieces, owner): the same shape with every span cut to
+    OV_MAX_INPUT_SEC, renumbered, and the span index each piece belongs to. The planner then
+    prices what is actually decoded together, not a span that never reaches the card whole,
+    and at the length the engine encodes it, short-group floor included."""
+    from .. import ov_asr_batch
+
+    pieces, owner = [], []
+    for i, clip, _secs in spans:
+        for p in _ov_pieces(clip):
+            owner.append(i)
+            pieces.append((len(pieces), p, ov_asr_batch.planned_seconds(len(p))))
+    return pieces, owner
 
 
 def _load_blocking():
@@ -617,6 +673,23 @@ def _cgroup_reading():
     return int(spent), _cgroup_peak[0]
 
 
+_vram_peak = [0]
+
+
+def _arc():
+    """OpenVINO on a discrete Arc: the card has its own memory, and HAMi slices it."""
+    return _is_ov() and _gpu_mode() == "intel-gpu"
+
+
+def _vram_reading():
+    """(held now, peak seen) on the card, or None when the driver publishes nothing."""
+    held = process_vram_bytes()
+    if held is None:
+        return None
+    _vram_peak[0] = max(_vram_peak[0], held)
+    return held, _vram_peak[0]
+
+
 def _memory_reading():
     """(allocated now, peak so far) in bytes, or None where there is no counter to read."""
     try:
@@ -626,6 +699,10 @@ def _memory_reading():
             return int(torch.cuda.memory_allocated()), int(torch.cuda.max_memory_allocated())
     except Exception:
         pass
+    if _arc():
+        reading = _vram_reading()
+        if reading is not None:
+            return reading
     if _is_ov():
         return _cgroup_reading()
     return None
@@ -642,6 +719,11 @@ def _reset_peak():
             return
     except Exception:
         pass
+    if _arc():
+        held = process_vram_bytes()
+        if held is not None:
+            _vram_peak[0] = held
+            return
     if _is_ov():
         reading = _cgroup_reading()
         if reading is not None:
@@ -770,6 +852,10 @@ def _held_bytes():
             return int(torch.cuda.memory_allocated())
     except Exception:
         pass
+    if _arc():
+        held = process_vram_bytes()
+        if held is not None:
+            return held
     if _is_ov():
         return _spent(cgroup.read())
     return None
@@ -797,8 +883,16 @@ def _headroom_bytes():
     held = _held_bytes()
     if held is None:
         return None
+    if _arc():
+        hami = _hami_limit_bytes()
+        if hami and process_vram_bytes() is not None:
+            # The slice HAMi-core refuses at, minus the model at rest. Not minus the live figure:
+            # what the plugin keeps after a call is its pool, which the next call reuses, and on
+            # a B70 it sat at 3.4 GiB for seconds after a batch, which priced the next one at zero.
+            return max(0, hami - _resting_bytes)
     if _is_ov():
-        # REQUIRED_GPU_MEMORY is a scheduler tag. iGPU takes min(container, MemAvailable); Arc keeps the container account.
+        # REQUIRED_GPU_MEMORY is a scheduler tag. iGPU takes min(container, MemAvailable); an Arc
+        # with no readable slice keeps the container account.
         return cgroup.batch_headroom(cgroup.read(), _gpu_mode())
     hami = _hami_limit_bytes()
     if hami:
@@ -877,10 +971,18 @@ def _drop_cache():
         pass
     if not _is_ov():
         return
-    # OpenVINO leaves blocks in the glibc arena; malloc_trim hands them back so the next request is not OOM-killed.
     import gc
 
+    # Collected first: an infer request still waiting on the collector gives its buffers back to
+    # the plugin's pool only when it goes, and a release before that leaves them there.
     gc.collect()
+    eng = _state.get("ov_batch")
+    if eng is not None and hasattr(eng, "release_memory"):
+        try:
+            eng.release_memory()
+        except Exception as e:
+            log.warning("openvino could not release GPU memory (%s)", e)
+    # OpenVINO leaves blocks in the glibc arena; malloc_trim hands them back so the next request is not OOM-killed.
     try:
         import ctypes
 
@@ -1385,7 +1487,7 @@ def _text_and_language(r):
 def _offline_transcribe(audio, language=None, context=""):
     # Native offline transcription on the same load; max_tokens is raised then restored.
     if _is_ov():
-        return _ov_generate_many([audio], language=language, context=context)[0]
+        return _ov_transcribe(audio, language=language, context=context)
     asr = _state["asr"]
     sp = getattr(asr, "sampling_params", None)
     old = getattr(sp, "max_tokens", _MISSING) if sp is not None else _MISSING
@@ -1559,14 +1661,7 @@ def _make_room_for_an_unsplittable(groups, budget):
     return False
 
 
-def _is_oom(e):
-    """Whether the card refused this call, as opposed to the engine disliking the request. 🔴 It
-    decides whether the budget moves; a message is the only handle torch keeps across versions."""
-    if type(e).__name__.lower().replace("_", "").startswith("outofmemory"):
-        return True
-    msg = str(e).lower()
-    return ("out of memory" in msg or "cuda oom" in msg
-            or "cl_out_of_resources" in msg or "out of resources" in msg)
+_is_oom = is_out_of_memory
 
 
 def _call_group(group, language=None, context=""):
@@ -1580,14 +1675,21 @@ def _call_group(group, language=None, context=""):
     _note_fit(padded)
     after = _memory_reading() if reading is not None else None
     if after is not None:
-        _observe(padded, _used(reading[0], reading[1], after[1]))
+        # On an Arc the headroom counts from the model at rest, so the cost does too: counted
+        # from the pool an earlier call left, a 429 s call measured at 0.35x and was refused.
+        before = _resting_bytes if _arc() and _resting_bytes is not None else reading[0]
+        _observe(padded, _used(before, reading[1], after[1]))
+    if _is_ov():
+        # After the measurement: the buffers this group's shapes left are what the next one needs.
+        _drop_cache()
     return pairs
 
 
 # ⚠️ It re-plans everything outstanding, halves left by an earlier bisection included, so a
 # request narrowing down a span the engine will not take can have it put back with company.
 def _replan_over_budget(todo):
-    """Repack waiting groups once a measurement shrinks the budget, before the cgroup OOMKills a group this loop cannot catch."""
+    """Repack waiting groups once a measurement shrinks the budget: on an iGPU before the cgroup
+    OOMKills a group this loop cannot catch, on an Arc before each one is refused by HAMi-core."""
     if not todo:
         return None
     budget = _budget_now()
@@ -1745,9 +1847,17 @@ def build_app(supports):
                                 out[i] = {"text": "", "language": ""}
                             else:
                                 spans.append((i, audio[lo:hi], (hi - lo) / 16000.0))
-                        done = len(segs) - len(spans)
-                        # Metered once per span even when its group is retried in halves.
-                        _metered = [False] * len(segs)
+                        if _is_ov():
+                            spans, owner = _ov_split_spans(spans)
+                        else:
+                            owner = [i for i, _c, _s in spans]
+                            spans = [(k, c, s) for k, (_i, c, s) in enumerate(spans)]
+                        # Keyed by piece; a span cut into pieces is folded back after the loop.
+                        got = [None] * len(spans)
+                        total = len(segs) - len(set(owner)) + len(spans)
+                        done = total - len(spans)
+                        # Metered once per piece even when its group is retried in halves.
+                        _metered = [False] * len(spans)
                         planned, how = _plan_groups(spans)
                         # 🔴 Kept because `how` is reassigned by a re-plan, while the report says
                         # the plan the SIZER chose -- the shape is what a reader takes for what ran.
@@ -1761,10 +1871,11 @@ def build_app(supports):
                             # One generate() covers a whole group; checkpoint first so cancel is seen.
                             ctx.checkpoint()
                             # Metered here rather than while slicing: meter() is additive and groups retry.
+                            # The clip's own length: on OpenVINO a span's seconds are its price.
                             for _i, _clip, _secs in group:
                                 if not _metered[_i]:
                                     _metered[_i] = True
-                                    ctx.meter(input_seconds=_secs)
+                                    ctx.meter(input_seconds=len(_clip) / 16000.0)
                             try:
                                 calls += 1
                                 pairs = _call_group(group, language=forced, context=prompt)
@@ -1773,11 +1884,11 @@ def build_app(supports):
                                     raise RuntimeError(
                                         "engine returned %d results for %d spans"
                                         % (len(pairs), len(group)))
-                                for (i, _, _s), (t, lang) in zip(group, pairs):
-                                    out[i] = {"text": t, "language": lang}
+                                for (k, _, _s), pair in zip(group, pairs):
+                                    got[k] = pair
                                 done += len(group)
-                                shrunk = (_replan_over_budget(todo)
-                                          if _is_ov() and _gpu_mode() == "intel" else None)
+                                shrunk = (_replan_over_budget(todo) if _is_ov()
+                                          and _gpu_mode() in ("intel", "intel-gpu") else None)
                                 if shrunk:
                                     replans += 1
                                     todo, how = shrunk
@@ -1814,9 +1925,17 @@ def build_app(supports):
                                     todo.append(group[mid:])
                                     todo.append(group[:mid])
                                     continue
-                                out[group[0][0]] = {"error": "stt failed: %s" % e}
+                                got[group[0][0]] = {"error": "stt failed: %s" % e}
                                 done += 1
-                            ctx.progress(done=done, total=len(segs))
+                            ctx.progress(done=done, total=total)
+                        for i in sorted(set(owner)):
+                            mine = [got[k] for k, o in enumerate(owner) if o == i]
+                            failed = next((g for g in mine if isinstance(g, dict)), None)
+                            if failed is not None:
+                                out[i] = failed
+                            else:
+                                t, lang = mine[0] if len(mine) == 1 else _join_pieces(mine)
+                                out[i] = {"text": t, "language": lang}
                         _p(_batching_report(first_how, len(spans), planned, calls,
                                             splits, refusals, replans, replanned_how))
                         ctx.progress(done=len(segs), total=len(segs))

@@ -15,6 +15,16 @@ EOS_TOKEN_ID = 151643
 IM_END_TOKEN_ID = 151645
 
 
+def planned_seconds(n_samples):
+    """What one clip costs a group in padded seconds, floor included. A clip under the group
+    floor is priced as the floor: in a group of such clips every one is encoded at 16 s, and a
+    planner pricing 45 clips of 2.9 s as 130 s sent 720 s to a sliced B70, which refused it.
+    In a group with a longer clip the floor does not apply and this over-prices, never under."""
+    if n_samples < MIN_GROUP_FLOOR_SAMPLES:
+        return MIN_INTEL_GPU_AUDIO_SAMPLES / 16000.0
+    return n_samples / 16000.0
+
+
 def pad_mel_time(features, window=MEL_WINDOW):
     """Right-pad mel time to the traced encoder window. The export dropped eager's tail pad, so a remainder cannot reshape."""
     import numpy as np
@@ -202,17 +212,28 @@ def _output_data(request, compiled):
     return request.get_output_tensor(0).data
 
 
+def _wait(request):
+    if hasattr(request, "wait"):
+        request.wait()
+    return request
+
+
 class Engine:
-    def __init__(self, encoder, decoder, processor, device):
+    def __init__(self, encoder, decoder, processor, device, parallel_encode=True):
         self.encoder = encoder
         self.decoder = decoder
         self.processor = processor
         self.device = device
+        self.parallel_encode = parallel_encode
         self._enc_names = _input_names(encoder)
         self._dec_names = _input_names(decoder)
 
     @classmethod
-    def load(cls, ir_dir, src_dir, device, cache_dir):
+    def load(cls, ir_dir, src_dir, device, cache_dir, parallel_encode=True):
+        """`parallel_encode` compiles the encoder for THROUGHPUT so a group's clips encode side
+        by side. Each of its streams keeps buffers for the longest clip it has seen, and
+        `release_memory` does not get them back: on a B70, 0.6B with 90 s pieces peaked at 3.9 GiB
+        where one stream that releases after each piece peaked at 3.2."""
         import openvino as ov
 
         os.makedirs(cache_dir, exist_ok=True)
@@ -227,15 +248,18 @@ class Engine:
             pass
         # iGPU [B,F,T] matched serial wall; THROUGHPUT + in-flight B=1 is the overlap.
         enc_props = dict(props)
-        enc_props["CACHE_DIR"] = os.path.join(cache_dir, "enc-throughput")
+        mode = "THROUGHPUT" if parallel_encode else "LATENCY"
+        enc_props["CACHE_DIR"] = os.path.join(cache_dir, "enc-" + mode.lower())
         os.makedirs(enc_props["CACHE_DIR"], exist_ok=True)
         try:
             from openvino import properties as ovprops
-            enc_props[ovprops.hint.performance_mode] = ovprops.hint.PerformanceMode.THROUGHPUT
-            enc_props[ovprops.hint.num_requests] = 8
+            enc_props[ovprops.hint.performance_mode] = getattr(ovprops.hint.PerformanceMode, mode)
+            if parallel_encode:
+                enc_props[ovprops.hint.num_requests] = 8
         except Exception:
-            enc_props["PERFORMANCE_HINT"] = "THROUGHPUT"
-            enc_props["PERFORMANCE_HINT_NUM_REQUESTS"] = "8"
+            enc_props["PERFORMANCE_HINT"] = mode
+            if parallel_encode:
+                enc_props["PERFORMANCE_HINT_NUM_REQUESTS"] = "8"
         encoder = core.compile_model(enc_m, device, enc_props)
         dec_m = core.read_model(os.path.join(ir_dir, "openvino_decoder_model.xml"))
         _dynamize_batch(dec_m)
@@ -249,7 +273,16 @@ class Engine:
                 "refusing a compile that materializes [B,S,V] logits")
         decoder = core.compile_model(dec_m, device, props)
         processor = _load_processor(src_dir)
-        return cls(encoder, decoder, processor, device)
+        return cls(encoder, decoder, processor, device, parallel_encode=parallel_encode)
+
+    def release_memory(self):
+        """Hand back the GPU buffers the plugin keeps for shapes already run. With one encoder
+        stream it is what bounds a long clip cut into pieces: 0.6B at 900 s peaked at 2.9 GiB
+        releasing after each piece, 4.0 GiB without."""
+        for compiled in (self.encoder, self.decoder):
+            release = getattr(compiled, "release_memory", None)
+            if release is not None:
+                release()
 
     def generate_many(self, clips, language=None, context="", max_new_tokens=64):
         from qwen_asr.inference.utils import parse_asr_output
@@ -320,11 +353,11 @@ class Engine:
     def _infer_encoder_many(self, features):
         import numpy as np
 
-        # In-flight B=1; a stacked [B,F,T] infer matched serial wall and raised the peak.
+        # B=1 per clip; a stacked [B,F,T] infer matched serial wall and raised the peak.
         name = "input_features" if "input_features" in self._enc_names else self._enc_names[0]
         n = int(features.shape[0])
-        reqs = []
-        for i in range(n):
+
+        def request(i):
             clip = pad_mel_time(np.ascontiguousarray(features[i:i + 1]))
             req = self.encoder.create_infer_request()
             req.set_tensor(name, _tensor(clip))
@@ -334,17 +367,36 @@ class Engine:
                     req.set_tensor("attention_mask", _tensor(mask))
                 except Exception:
                     pass
-            if hasattr(req, "start_async"):
-                req.start_async()
-            else:
+            return req
+
+        if not self.parallel_encode:
+            # One stream runs one request at a time anyway; in flight they only add up their
+            # buffers, which a calibration on two clips cannot see coming at twenty.
+            parts = []
+            for i in range(n):
+                req = request(i)
                 req.infer()
-            reqs.append(req)
-        parts = []
-        for req in reqs:
-            if hasattr(req, "wait"):
-                req.wait()
-            parts.append(req.get_output_tensor(0).data.copy())
-        return parts
+                parts.append(req.get_output_tensor(0).data.copy())
+            return parts
+        reqs = []
+        try:
+            for i in range(n):
+                req = request(i)
+                if hasattr(req, "start_async"):
+                    req.start_async()
+                else:
+                    req.infer()
+                reqs.append(req)
+            return [_wait(req).get_output_tensor(0).data.copy() for req in reqs]
+        except Exception:
+            # Requests still running when one fails would share the card with whatever the
+            # caller retries next; a B70 returned garbage for the spans of the retried groups.
+            for req in reqs:
+                try:
+                    _wait(req)
+                except Exception:
+                    pass
+            raise
 
     def _infer_encoder(self, features):
         return self._infer_encoder_many(features)[0]

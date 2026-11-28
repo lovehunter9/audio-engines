@@ -3501,9 +3501,16 @@ def t_ov():
 
         def __init__(self):
             self.calls = []
+            self.seen = []
+            self.calls_since_release = 0
 
         def generate_many(self, clips, language=None, context="", max_new_tokens=64):
+            self.seen.extend(len(c) for c in clips)
+            self.calls_since_release += 1
             return [("hello world", "English") for _ in clips]
+
+        def release_memory(self):
+            self.calls_since_release = 0
 
         def continue_text(self, clip, text_prompt, max_new_tokens):
             self.calls.append(len(clip))
@@ -3511,7 +3518,8 @@ def t_ov():
 
     os.environ["AUDIO_BASE"] = "ov"
     q._decode_to_16k_mono = lambda raw, fn: np.zeros(SR * 4, dtype="float32")
-    q._state.update(ready=True, ov_batch=Batch(), error=None)
+    whole = Batch()
+    q._state.update(ready=True, ov_batch=whole, error=None)
     with TestClient(q.build_app(["stt", "stt_stream"])) as c:
         spec = c.get("/api/engine-spec").json()
         check("ov align is implemented but not served on an stt-only instance",
@@ -3520,6 +3528,88 @@ def t_ov():
         check("ov still advertises the WS stream",
               ("WS", "/v1/audio/stream") in mounted(c))
         both_ways(c, "/v1/audio/transcriptions", WAV, {}, "ov stt", meters=("input",))
+
+        cut = types.ModuleType("qwen_asr.inference.utils")
+        cut.split_audio_into_chunks = lambda wav, sr, max_chunk_sec: [
+            (wav[k:k + int(max_chunk_sec * sr)], k / sr)
+            for k in range(0, len(wav), int(max_chunk_sec * sr))]
+        cut.merge_languages = lambda langs: ",".join(dict.fromkeys(x for x in langs if x))
+        fakes = {"qwen_asr": types.ModuleType("qwen_asr"),
+                 "qwen_asr.inference": types.ModuleType("qwen_asr.inference"),
+                 "qwen_asr.inference.utils": cut}
+        saved = {name: sys.modules.get(name) for name in fakes}
+        sys.modules.update(fakes)
+        was = q.OV_MAX_INPUT_SEC
+        q.OV_MAX_INPUT_SEC = 1.5
+        whole.seen.clear()
+        try:
+            r = c.post("/v1/audio/transcriptions", files=WAV,
+                       data={"segments": '[{"start":0,"end":4},{"start":0,"end":1}]'})
+            results = r.json().get("results") or []
+            check("ov a span past --ov-max-input-seconds comes back as ONE result",
+                  r.status_code == 200 and len(results) == 2, (r.status_code, results))
+            check("ov ...joined from its pieces, the language merged",
+                  results[:1] == [{"text": "hello world" * 3, "language": "English"}], results)
+            check("ov a span inside the cut is not touched",
+                  results[1:] == [{"text": "hello world", "language": "English"}], results)
+            check("ov no piece reaches the engine longer than the cut",
+                  sorted(whole.seen) == [SR, SR, int(SR * 1.5), int(SR * 1.5)], whole.seen)
+            check("ov the engine's per-shape buffers are handed back after the batch",
+                  whole.calls_since_release == 0, whole.calls_since_release)
+            whole.seen.clear()
+            both = c.post("/v1/audio/transcriptions", files=WAV).json()
+            check("ov a whole clip past the cut is decoded a piece at a time",
+                  both.get("text") == "hello world" * 3
+                  and whole.seen == [int(SR * 1.5), int(SR * 1.5), SR], (both, whole.seen))
+        finally:
+            q.OV_MAX_INPUT_SEC = was
+            for name, mod in saved.items():
+                if mod is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = mod
+
+        class Sliced(Batch):
+            """A HAMi-sliced Arc: any group of more than one clip is refused the way OpenVINO says it."""
+
+            def __init__(self):
+                super().__init__()
+                self.groups = []
+
+            def generate_many(self, clips, **kw):
+                self.groups.append(len(clips))
+                if len(clips) > 1:
+                    raise RuntimeError("[CL ext] Can not allocate 24985600 bytes for USM Device. "
+                                       "ptr: 0, error: -5")
+                return super().generate_many(clips, **kw)
+
+        arc = Sliced()
+        env_was = {k: os.environ.get(k) for k in ("OLARES_GPU_MODE", "CUDA_DEVICE_MEMORY_LIMIT_0")}
+        reader_was, resting_was = q.process_vram_bytes, q._resting_bytes
+        os.environ.update(OLARES_GPU_MODE="intel-gpu", CUDA_DEVICE_MEMORY_LIMIT_0="3584m")
+        q.process_vram_bytes = lambda: 2000 * 2 ** 20
+        q._resting_bytes = 2000 * 2 ** 20
+        q._state.update(ov_batch=arc)
+        try:
+            r = c.post("/v1/audio/transcriptions", files=WAV,
+                       data={"segments": '[{"start":0,"end":1},{"start":1,"end":2},'
+                                         '{"start":2,"end":3},{"start":3,"end":4}]'})
+            results = r.json().get("results") or []
+            check("ov arc a refused group still answers every span",
+                  r.status_code == 200 and len(results) == 4
+                  and not any("error" in x for x in results), (r.status_code, results))
+            check("ov arc the refusal reaches the planner, which shrinks the groups",
+                  arc.groups[0] > 1 and arc.groups[-1] == 1 and q._refused_above is not None,
+                  (arc.groups, q._refused_above))
+        finally:
+            q.process_vram_bytes, q._resting_bytes = reader_was, resting_was
+            q._refused_above = None
+            for k, v in env_was.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            q._state.update(ov_batch=whole)
 
     utils = types.ModuleType("qwen_asr.inference.utils")
     utils.SAMPLE_RATE = SR

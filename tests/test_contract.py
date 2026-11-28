@@ -7,6 +7,7 @@ import re
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -1096,18 +1097,21 @@ class OpenVINOModeTest(unittest.TestCase):
         genai.ASRPipeline = no_pipeline
         saved = {k: q._state.get(k) for k in ("ov_batch", "backend", "ready")}
         try:
-            with mock.patch.dict(sys.modules, {"openvino_genai": genai}), \
-                    mock.patch.object(q, "_resolve_hf_dir", return_value="/snap"), \
-                    mock.patch.object(q, "_ensure_ov_ir", return_value="/snap/openvino"), \
-                    mock.patch.object(q, "_warmup"), \
-                    mock.patch.object(ov_compile_lock, "gpu_compile",
-                                      lambda _d: contextlib.nullcontext()), \
-                    mock.patch.object(ov_asr_batch.Engine, "load",
-                                      side_effect=lambda *a: loads.append(a) or "engine"):
-                q._load_ov()
-            self.assertEqual(len(loads), 1)
-            self.assertEqual(q._state["ov_batch"], "engine")
-            self.assertTrue(q._state["ready"])
+            for mode, parallel in (("intel-gpu", False), ("intel", True)):
+                del loads[:]
+                with mock.patch.dict(sys.modules, {"openvino_genai": genai}), \
+                        mock.patch.dict(os.environ, {"OLARES_GPU_MODE": mode}), \
+                        mock.patch.object(q, "_resolve_hf_dir", return_value="/snap"), \
+                        mock.patch.object(q, "_ensure_ov_ir", return_value="/snap/openvino"), \
+                        mock.patch.object(q, "_warmup"), \
+                        mock.patch.object(ov_compile_lock, "gpu_compile",
+                                          lambda _d: contextlib.nullcontext()), \
+                        mock.patch.object(ov_asr_batch.Engine, "load",
+                                          side_effect=lambda *a, **k: loads.append(k) or "engine"):
+                    q._load_ov()
+                self.assertEqual(loads, [{"parallel_encode": parallel}], mode)
+                self.assertEqual(q._state["ov_batch"], "engine")
+                self.assertTrue(q._state["ready"])
         finally:
             q._state.update(saved)
 
@@ -1243,6 +1247,65 @@ class OpenVINOModeTest(unittest.TestCase):
             floored = eng._encode([np.zeros(1600, dtype=np.float32),
                                    np.zeros(1600, dtype=np.float32)], min_t=400)
             self.assertEqual(floored.shape, (2, 400, 4))
+
+    def _encoder_log(self, fail_at=None):
+        import numpy as np
+
+        log = []
+
+        class _Req:
+            def __init__(self, k):
+                self.k = k
+
+            def set_tensor(self, *a, **k):
+                return None
+
+            def infer(self):
+                log.append(("infer", self.k))
+
+            def start_async(self):
+                log.append(("start", self.k))
+
+            def wait(self):
+                log.append(("wait", self.k))
+                if self.k == fail_at:
+                    raise RuntimeError("[CL ext] Can not allocate 1 bytes for USM Device. "
+                                       "ptr: 0, error: -5")
+
+            def get_output_tensor(self, _i):
+                return types.SimpleNamespace(data=np.ones((1, 5, 4), dtype=np.float32))
+
+        class _Enc:
+            inputs = [types.SimpleNamespace(any_name="input_features")]
+            made = 0
+
+            def create_infer_request(self):
+                _Enc.made += 1
+                return _Req(_Enc.made - 1)
+
+        return log, _Enc()
+
+    def test_ov_one_encoder_stream_encodes_one_clip_at_a_time(self):
+        import numpy as np
+        from wrapper import ov_asr_batch as m
+
+        log, enc = self._encoder_log()
+        eng = m.Engine(enc, types.SimpleNamespace(inputs=[]), None, "GPU", parallel_encode=False)
+        with mock.patch.object(m, "_tensor", lambda a: a):
+            parts = eng._infer_encoder_many(np.ones((3, 8, 3), dtype=np.float32))
+        self.assertEqual(len(parts), 3)
+        self.assertEqual(log, [("infer", 0), ("infer", 1), ("infer", 2)])
+
+    def test_ov_a_failed_parallel_encode_waits_for_every_request_it_started(self):
+        import numpy as np
+        from wrapper import ov_asr_batch as m
+
+        log, enc = self._encoder_log(fail_at=0)
+        eng = m.Engine(enc, types.SimpleNamespace(inputs=[]), None, "GPU", parallel_encode=True)
+        with mock.patch.object(m, "_tensor", lambda a: a), self.assertRaises(RuntimeError):
+            eng._infer_encoder_many(np.ones((3, 8, 3), dtype=np.float32))
+        waited = {k for what, k in log if what == "wait"}
+        self.assertEqual(waited, {0, 1, 2})
 
     def test_ov_keep_last_token_logits_slices_lm_head(self):
         try:
@@ -1760,6 +1823,88 @@ class OpenVINOModeTest(unittest.TestCase):
             del q._repdet_said[:]
             q._repdet_said.extend(was_said)
             q._state["ov_batch"] = eng
+
+    def _qwen_asr_cut(self):
+        """A stand-in qwen_asr.inference.utils that cuts at fixed lengths; returns the patch."""
+        import types
+
+        cut = types.ModuleType("qwen_asr.inference.utils")
+        cut.split_audio_into_chunks = lambda wav, sr, max_chunk_sec: [
+            (wav[k:k + int(max_chunk_sec * sr)], k / sr)
+            for k in range(0, len(wav), int(max_chunk_sec * sr))]
+        cut.merge_languages = lambda langs: ",".join(dict.fromkeys(x for x in langs if x))
+        return mock.patch.dict(sys.modules, {
+            "qwen_asr": types.ModuleType("qwen_asr"),
+            "qwen_asr.inference": types.ModuleType("qwen_asr.inference"),
+            "qwen_asr.inference.utils": cut})
+
+    def test_ov_clip_inside_the_cut_is_one_piece_without_qwen_asr(self):
+        import numpy as np
+        from wrapper.caps import stt_stream as q
+
+        clip = np.zeros(16000 * 2, dtype=np.float32)
+        with mock.patch.object(q, "OV_MAX_INPUT_SEC", 2.0), \
+                mock.patch.dict(sys.modules, {"qwen_asr.inference.utils": None}):
+            self.assertEqual(len(q._ov_pieces(clip)), 1)
+        with mock.patch.object(q, "OV_MAX_INPUT_SEC", 0.0), \
+                mock.patch.dict(sys.modules, {"qwen_asr.inference.utils": None}):
+            self.assertEqual(len(q._ov_pieces(np.zeros(16000 * 900, dtype=np.float32))), 1)
+
+    def test_ov_long_clip_is_decoded_a_piece_at_a_time_and_joined(self):
+        import numpy as np
+        from wrapper.caps import stt_stream as q
+
+        groups = []
+
+        class _Eng:
+            def generate_many(self, clips, language=None, context="", max_new_tokens=64):
+                groups.append((len(clips), len(clips[0]), context))
+                return [("段%d" % len(groups), "Chinese" if len(groups) < 3 else "English")]
+
+            def release_memory(self):
+                groups.append("released")
+
+        eng = q._state.get("ov_batch")
+        try:
+            q._state["ov_batch"] = _Eng()
+            with self._qwen_asr_cut(), mock.patch.object(q, "OV_MAX_INPUT_SEC", 2.0), \
+                    mock.patch.object(q, "_is_ov", return_value=True):
+                out = q._offline_transcribe(np.zeros(16000 * 5, dtype=np.float32), context="小瑾")
+        finally:
+            q._state["ov_batch"] = eng
+        self.assertEqual(groups, [(1, 32000, "小瑾"), "released", (1, 32000, "小瑾"), "released",
+                                  (1, 16000, "小瑾"), "released"])
+        self.assertEqual(out, ("段1段3段5", "Chinese,English"))
+
+    def test_ov_engine_releases_both_compiled_models(self):
+        from wrapper import ov_asr_batch
+
+        released = []
+
+        class _Compiled:
+            def __init__(self, name):
+                self.name = name
+
+            def release_memory(self):
+                released.append(self.name)
+
+        eng = ov_asr_batch.Engine.__new__(ov_asr_batch.Engine)
+        eng.encoder, eng.decoder = _Compiled("encoder"), _Compiled("decoder")
+        eng.release_memory()
+        self.assertEqual(released, ["encoder", "decoder"])
+
+    def test_ov_spans_are_cut_before_planning_and_remember_their_span(self):
+        import numpy as np
+        from wrapper.caps import stt_stream as q
+
+        spans = [(4, np.zeros(16000 * 10, dtype=np.float32), 10.0),
+                 (7, np.zeros(16000, dtype=np.float32), 1.0)]
+        with self._qwen_asr_cut(), mock.patch.object(q, "OV_MAX_INPUT_SEC", 6.0):
+            pieces, owner = q._ov_split_spans(spans)
+        # Under 4 s a piece is priced at the 16 s every clip of a short group is encoded at.
+        self.assertEqual([(k, s) for k, _c, s in pieces], [(0, 6.0), (1, 4.0), (2, 16.0)])
+        self.assertEqual([len(c) for _k, c, _s in pieces], [16000 * 6, 16000 * 4, 16000])
+        self.assertEqual(owner, [4, 4, 7])
 
     def test_ov_repetition_report_does_not_look_for_sampling_params(self):
         from wrapper.caps import stt_stream as q

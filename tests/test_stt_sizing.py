@@ -1593,3 +1593,118 @@ class OpenVINOReturnsTheArenaTest(unittest.TestCase):
             m._drop_cache()
         self.assertEqual(emptied, [True])
         self.assertEqual(trimmed, [])
+
+
+def _fdinfo(root, entries):
+    fd = os.path.join(root, "fdinfo")
+    os.makedirs(fd)
+    for name, body in entries.items():
+        with open(os.path.join(fd, name), "w") as f:
+            f.write(body)
+    return root
+
+
+class ArcSliceTest(unittest.TestCase):
+    """On a discrete Arc the slice HAMi-core refuses at is video memory. Sizing a batch off the
+    container's RAM planned 100 spans into one call that was refused every time."""
+
+    def _arc(self, limit="3584m"):
+        env = {"AUDIO_BASE": "ov", "OLARES_GPU_MODE": "intel-gpu",
+               "MODEL_SUPPORTS": "stt,stt_stream", "ENGINE_ARGS": "",
+               "CUDA_DEVICE_MEMORY_LIMIT_0": limit}
+        patch = mock.patch.dict(os.environ, env, clear=False)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(lambda: _stt())
+        return importlib.reload(importlib.import_module("wrapper.caps.stt_stream"))
+
+    def test_vram_counts_each_drm_client_once(self):
+        import tempfile
+        from wrapper import gpu
+
+        drm = "drm-driver:\txe\ndrm-client-id:\t%s\ndrm-total-vram0:\t%d KiB\n"
+        with tempfile.TemporaryDirectory() as root:
+            _fdinfo(root, {"3": drm % ("7", 1024), "4": drm % ("7", 1024),
+                           "5": drm % ("9", 2048), "6": "pos:\t0\nflags:\t02\n"})
+            self.assertEqual(gpu.process_vram_bytes(root), 3 * 2 ** 20)
+
+    def test_no_drm_client_is_no_reading(self):
+        import tempfile
+        from wrapper import gpu
+
+        with tempfile.TemporaryDirectory() as root:
+            _fdinfo(root, {"0": "pos:\t0\n"})
+            self.assertIsNone(gpu.process_vram_bytes(root))
+        self.assertIsNone(gpu.process_vram_bytes("/nonexistent-proc"))
+
+    def test_openvino_refusing_an_allocation_is_out_of_memory(self):
+        from wrapper import gpu
+
+        e = RuntimeError("Exception from src/inference/src/cpp/infer_request.cpp:224:\n"
+                         "[CL ext] Can not allocate 24985600 bytes for USM Device. ptr: 0, "
+                         "error: -5")
+        self.assertTrue(gpu.is_out_of_memory(e))
+        self.assertFalse(gpu.is_out_of_memory(RuntimeError("Can not allocate a tokenizer")))
+
+    def test_headroom_is_the_slice_minus_the_model_at_rest(self):
+        # The live figure after a batch is mostly the plugin's pool, which the next call reuses;
+        # subtracting it priced the next request at zero on a B70.
+        m = self._arc()
+        m._resting_bytes = 2000 * 2 ** 20
+        with mock.patch.object(m, "process_vram_bytes", return_value=3400 * 2 ** 20):
+            self.assertEqual(m._headroom_bytes(), 1584 * 2 ** 20)
+            self.assertEqual(m._memory_reading(), (3400 * 2 ** 20, 3400 * 2 ** 20))
+
+    def test_a_call_is_priced_from_the_model_at_rest(self):
+        # Priced from the pool an earlier call left, a call measured cheap and the next was refused.
+        m = self._arc()
+        m._resting_bytes = 2000 * 2 ** 20
+        m._vram_peak[0] = 3000 * 2 ** 20
+        held = iter([3000 * 2 ** 20, 3500 * 2 ** 20])
+        seen = []
+        with mock.patch.object(m, "process_vram_bytes", lambda: next(held)), \
+                mock.patch.object(m, "_offline_transcribe_many", lambda clips, **kw: [("x", "")]), \
+                mock.patch.object(m, "_drop_cache", lambda: None), \
+                mock.patch.object(m, "_observe", lambda padded, used: seen.append(used)):
+            m._call_group([(0, None, 10.0)])
+        self.assertEqual(seen, [1500 * 2 ** 20])
+
+    def test_no_card_reading_keeps_the_container_account(self):
+        m = self._arc()
+        m._resting_bytes = 0
+        snap = {"current": 1 * 2 ** 30, "max": 8 * 2 ** 30, "available": None, "reclaimable": 0}
+        with mock.patch.object(m, "process_vram_bytes", return_value=None), \
+                mock.patch.object(m.cgroup, "read", lambda: snap):
+            self.assertEqual(m._headroom_bytes(), 7 * 2 ** 30)
+
+    def test_a_refused_group_reaches_the_planner(self):
+        m = self._arc()
+        calls = []
+
+        class Eng:
+            def generate_many(self, clips, **_kw):
+                calls.append(len(clips))
+                if len(clips) > 1:
+                    raise RuntimeError("[CL ext] Can not allocate 1 bytes for USM Device. "
+                                       "ptr: 0, error: -5")
+                return [("x", "Chinese")]
+
+        import numpy as np
+        m._state["ov_batch"] = Eng()
+        self.addCleanup(m._state.pop, "ov_batch", None)
+        clips = [np.zeros(16000, dtype=np.float32)] * 3
+        with self.assertRaises(RuntimeError):
+            m._ov_generate_many(clips)
+        self.assertEqual(calls, [3])
+
+        class Odd(Eng):
+            def generate_many(self, clips, **_kw):
+                calls.append(len(clips))
+                if len(clips) > 1:
+                    raise RuntimeError("shape mismatch")
+                return [("x", "Chinese")]
+
+        calls.clear()
+        m._state["ov_batch"] = Odd()
+        self.assertEqual(len(m._ov_generate_many(clips)), 3)
+        self.assertEqual(calls, [3, 1, 1, 1])

@@ -13,7 +13,7 @@ from .. import tasks
 from .. import ovutil
 from .. import cgroup
 from ..batch import parse_segments
-from ..gpu import mount_metrics
+from ..gpu import is_out_of_memory, mount_metrics
 from ..contract import register, EngineArgs
 from ..audioio import spill, unlink
 from ..limits import duration
@@ -1513,19 +1513,7 @@ def _bill(ctx, span):
     return True
 
 
-def _is_oom(e):
-    """Whether this was the wall rather than a bad span."""
-    try:
-        import torch
-
-        oom = getattr(torch.cuda, "OutOfMemoryError", None)
-        if oom is not None and isinstance(e, oom):
-            return True
-    except Exception:
-        pass
-    msg = str(e).lower()
-    return ("out of memory" in msg or "cuda oom" in msg
-            or "cl_out_of_resources" in msg or "out of resources" in msg)
+_is_oom = is_out_of_memory
 
 
 def _drop_cache():
