@@ -424,15 +424,12 @@ def _ov_transcribe(audio, language=None, context=""):
 def _ov_split_spans(spans):
     """[(index, clip, seconds)] -> (pieces, owner): the same shape with every span cut to
     OV_MAX_INPUT_SEC, renumbered, and the span index each piece belongs to. The planner then
-    prices what is actually decoded together, not a span that never reaches the card whole,
-    and at the length the engine encodes it, short-group floor included."""
-    from .. import ov_asr_batch
-
+    prices what is actually decoded together, not a span that never reaches the card whole."""
     pieces, owner = [], []
     for i, clip, _secs in spans:
         for p in _ov_pieces(clip):
             owner.append(i)
-            pieces.append((len(pieces), p, ov_asr_batch.planned_seconds(len(p))))
+            pieces.append((len(pieces), p, len(p) / 16000.0))
     return pieces, owner
 
 
