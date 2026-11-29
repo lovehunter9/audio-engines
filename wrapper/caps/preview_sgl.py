@@ -26,7 +26,7 @@ from fastapi.responses import PlainTextResponse
 
 from .. import tasks
 from .. import watchdog
-from ..audioio import pcm16_to_float32, resample_linear, unlink
+from ..audioio import pcm16_to_float32, unlink
 from ..contract import EngineArgs, register
 from ..gpu import mount_metrics
 from ..limits import Bounds
@@ -344,6 +344,36 @@ def decode_upload(path):
     return wave.astype("float32")
 
 
+class _Resampler:
+    """Streams PCM to 16 kHz with soxr HQ, the resampler uploads get through librosa.load, so a
+    stream reads the same samples an upload would. Linear interpolation aliases enough to change
+    casing, punctuation and some words."""
+
+    def __init__(self, rate):
+        import numpy as np
+
+        self.np = np
+        self.rate = rate
+        self._open()
+
+    def _open(self):
+        import soxr
+
+        self.stream = None if self.rate == SAMPLE_RATE else soxr.ResampleStream(
+            self.rate, SAMPLE_RATE, 1, dtype="float32", quality="HQ")
+
+    def push(self, samples):
+        return samples if self.stream is None else self.stream.resample_chunk(samples)
+
+    def drain(self):
+        """The filter's tail, so a flush reads everything received; the next chunk starts a new stream."""
+        if self.stream is None:
+            return self.np.zeros((0,), dtype="float32")
+        tail = self.stream.resample_chunk(self.np.zeros((0,), dtype="float32"), last=True)
+        self._open()
+        return tail
+
+
 class _Take:
     """One stream's audio and its latest reading. Steps run in the background and are skipped while
     one is in flight; a flush waits for that one and then reads everything received."""
@@ -468,7 +498,7 @@ def build_app(supports):
                                                "detail": _state["error"] or "engine not ready"}))
                 await ws.close()
                 return
-            sample_rate = SAMPLE_RATE
+            resampler = _Resampler(SAMPLE_RATE)
             client = httpx.AsyncClient()
             take = _Take(client, DEFAULT_STEP_SEC)
             send_lock = asyncio.Lock()
@@ -495,13 +525,14 @@ def build_app(supports):
                             obj = {}
                         kind = obj.get("type")
                         if kind == "start":
-                            sample_rate = int(obj.get("sample_rate") or SAMPLE_RATE)
+                            resampler = _Resampler(int(obj.get("sample_rate") or SAMPLE_RATE))
                             if obj.get("chunk_ms"):
                                 step = max(MIN_STEP_SEC, int(obj["chunk_ms"]) / 1000.0)
                                 take.step = int(step * SAMPLE_RATE)
                             continue
                         if kind == "flush":
                             started = time.monotonic()
+                            take.add(resampler.drain())
                             await take.settle()
                             await emit("flushed")
                             log.info("stream flush audio_seconds=%.2f duration_ms=%.0f",
@@ -513,9 +544,10 @@ def build_app(supports):
                     data = msg.get("bytes")
                     if not data:
                         continue
-                    take.add(resample_linear(pcm16_to_float32(data), sample_rate))
+                    take.add(resampler.push(pcm16_to_float32(data)))
                     if take.due():
                         take.start_step(partial)
+                take.add(resampler.drain())
                 await take.settle()
                 await emit("final")
                 await ws.send_text(json.dumps({"type": "closed",

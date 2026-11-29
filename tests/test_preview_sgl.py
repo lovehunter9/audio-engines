@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import tempfile
@@ -23,6 +24,14 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(ids[hi + 1], common.AUDIO_END_ID)
         self.assertEqual(set(ids[lo:hi + 1]), {common.AUDIO_PAD_ID})
         self.assertNotEqual(common.AUDIO_PAD_ID, 0)
+
+    def test_the_tower_attends_over_the_whole_clip(self):
+        # SGLang's audio tower splits tokens into windows of 13 * (n_window_infer // 100).
+        for frames in (37, 99, 100, 101, 799, 801, 2005, 2895, 3000, 3001, 6000):
+            window = 13 * (common.attention_window_frames(frames) // 100)
+            self.assertGreaterEqual(window, common.num_audio_tokens(frames), frames)
+        self.assertEqual(common.attention_window_frames(500), 800)
+        self.assertEqual(common.attention_window_frames(2005), 2100)
 
 
 class PiecesTest(unittest.TestCase):
@@ -51,6 +60,38 @@ class PiecesTest(unittest.TestCase):
             self.assertEqual(hi, lo)
         for lo, hi in spans:
             self.assertLessEqual(hi - lo, preview_sgl.PIECE_SEC * self.rate)
+
+
+@unittest.skipUnless(importlib.util.find_spec("soxr") and importlib.util.find_spec("librosa"),
+                     "needs soxr and librosa")
+class ResamplerTest(unittest.TestCase):
+    def _wave(self, rate, seconds=3.0):
+        t = np.arange(int(rate * seconds)) / rate
+        return (0.3 * np.sin(2 * np.pi * 440 * t) + 0.2 * np.sin(2 * np.pi * 7100 * t)).astype("float32")
+
+    def test_a_chunked_stream_reads_what_an_upload_reads(self):
+        import librosa
+
+        wave = self._wave(24000)
+        r = preview_sgl._Resampler(24000)
+        got = np.concatenate([r.push(wave[i:i + 2400]) for i in range(0, len(wave), 2400)] + [r.drain()])
+        want = librosa.resample(wave, orig_sr=24000, target_sr=preview_sgl.SAMPLE_RATE)
+        self.assertEqual(len(got), len(want))
+        self.assertLess(float(np.abs(got - want).max()), 1e-5)
+
+    def test_a_flush_keeps_every_sample(self):
+        wave = self._wave(48000)
+        r = preview_sgl._Resampler(48000)
+        got = sum(len(r.push(wave[i:i + 4800])) for i in range(0, len(wave), 4800))
+        got += len(r.drain())
+        got += len(r.push(wave)) + len(r.drain())
+        self.assertEqual(got, 2 * len(wave) // 3)
+
+    def test_16k_passes_through(self):
+        wave = self._wave(16000)
+        r = preview_sgl._Resampler(16000)
+        self.assertIs(r.push(wave), wave)
+        self.assertEqual(len(r.drain()), 0)
 
 
 class ModelDirTest(unittest.TestCase):
