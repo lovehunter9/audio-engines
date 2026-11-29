@@ -1151,22 +1151,52 @@ class OpenVINOModeTest(unittest.TestCase):
         kept = np.zeros((1, 128, 80))
         self.assertEqual(int(pad_mel_time(kept, window=100).shape[-1]), 100)
 
-    def test_ov_stack_encoder_hiddens_pads_to_the_intel_floor(self):
+    def test_ov_stack_encoder_hiddens_pads_to_the_longest_clip(self):
         import numpy as np
-        from wrapper.ov_asr_batch import MIN_INTEL_GPU_ENCODER_FRAMES, stack_encoder_hiddens
+        from wrapper.ov_asr_batch import stack_encoder_hiddens
 
         a = np.ones((1, 2, 4), dtype=np.float32)
         b = np.full((1, 5, 4), 2.0, dtype=np.float32)
         out = stack_encoder_hiddens([a, b])
-        self.assertEqual(out.shape, (2, MIN_INTEL_GPU_ENCODER_FRAMES, 4))
+        self.assertEqual(out.shape, (2, 5, 4))
         self.assertTrue((out[0, :2] == 1).all())
         self.assertTrue((out[0, 2:] == 0).all())
         self.assertTrue((out[1, :5] == 2).all())
-        self.assertTrue((out[1, 5:] == 0).all())
-        long = stack_encoder_hiddens([np.ones((1, 500, 4), dtype=np.float32)])
-        self.assertEqual(long.shape, (1, 500, 4))
-        raw = stack_encoder_hiddens([a, b], min_t=0)
-        self.assertEqual(raw.shape, (2, 5, 4))
+
+    def test_ov_short_clip_is_encoded_as_it_is(self):
+        """B70, 2026-11-29: a 1 s 「好。」 zero-padded to 16 s came back as "Hello.", 「点点头」 as
+        「给脸红。」. The official torch model does the same once padded; unpadded it does not."""
+        import numpy as np
+        from wrapper import ov_asr_batch as m
+
+        seen = {}
+
+        class _Feats:
+            def __call__(self, wavs, **k):
+                seen["samples"] = [len(w) for w in wavs]
+                return {"input_features": np.ones((len(wavs), 128, 100), dtype=np.float32)}
+
+        class _Proc:
+            feature_extractor = _Feats()
+
+        eng = m.Engine.__new__(m.Engine)
+        eng.processor = _Proc()
+        eng._infer_encoder_many = lambda arr: [np.ones((1, 13, 4), dtype=np.float32)] * len(arr)
+
+        def prompt_ids(prompts):
+            seen["pads"] = [p.count(m.AUDIO_PAD) for p in prompts]
+            return np.zeros((len(prompts), 3), dtype=np.int64)
+
+        def decode(ids, hidden, n):
+            seen["hidden"] = hidden.shape
+            return ["language Chinese<asr_text>好。"] * hidden.shape[0]
+
+        eng._prompt_ids, eng._decode = prompt_ids, decode
+        out = eng._generate_once([np.zeros(16000, dtype=np.float32)], m._text_prompt("", None), 16)
+        self.assertEqual(out, ["language Chinese<asr_text>好。"])
+        self.assertEqual(seen["samples"], [16000])
+        self.assertEqual(seen["hidden"], (1, 13, 4))
+        self.assertEqual(seen["pads"], [13])
 
     def test_ov_extend_audio_tokens_matches_encoder_t(self):
         from wrapper.ov_asr_batch import AUDIO_PAD, _text_prompt, extend_audio_tokens
@@ -1177,12 +1207,6 @@ class OpenVINOModeTest(unittest.TestCase):
         expanded = extend_audio_tokens(prompt, 400)
         self.assertEqual(expanded.count(AUDIO_PAD), 400)
         self.assertRaises(RuntimeError, extend_audio_tokens, "no pad here", 4)
-
-    def test_ov_nine_second_group_is_not_the_short_floor(self):
-        from wrapper.ov_asr_batch import MIN_GROUP_FLOOR_SAMPLES, MIN_INTEL_GPU_AUDIO_SAMPLES
-
-        self.assertLess(MIN_GROUP_FLOOR_SAMPLES, 9 * 16000)
-        self.assertLess(MIN_GROUP_FLOOR_SAMPLES, MIN_INTEL_GPU_AUDIO_SAMPLES)
 
     def test_ov_encode_sends_the_group_in_one_encoder_infer(self):
         import numpy as np
@@ -1239,14 +1263,11 @@ class OpenVINOModeTest(unittest.TestCase):
         eng = m.Engine(enc, _Dec(), _Proc(), "CPU")
         with mock.patch.object(m, "_tensor", lambda a: a):
             hidden = eng._encode([np.zeros(1600, dtype=np.float32),
-                                  np.zeros(1600, dtype=np.float32)], min_t=0)
+                                  np.zeros(1600, dtype=np.float32)])
             self.assertEqual(enc.calls, 2)
             self.assertEqual(hidden.shape, (2, 5, 4))
             # Whisper's extractor truncates at 30 s unless told not to; a 60 s clip lost its second half.
             self.assertIs(_Feats.seen[-1].get("truncation"), False)
-            floored = eng._encode([np.zeros(1600, dtype=np.float32),
-                                   np.zeros(1600, dtype=np.float32)], min_t=400)
-            self.assertEqual(floored.shape, (2, 400, 4))
 
     def _encoder_log(self, fail_at=None):
         import numpy as np
@@ -1972,8 +1993,7 @@ class OpenVINOModeTest(unittest.TestCase):
                  (7, np.zeros(16000, dtype=np.float32), 1.0)]
         with self._qwen_asr_cut(), mock.patch.object(q, "OV_MAX_INPUT_SEC", 6.0):
             pieces, owner = q._ov_split_spans(spans)
-        # Under 4 s a piece is priced at the 16 s every clip of a short group is encoded at.
-        self.assertEqual([(k, s) for k, _c, s in pieces], [(0, 6.0), (1, 4.0), (2, 16.0)])
+        self.assertEqual([(k, s) for k, _c, s in pieces], [(0, 6.0), (1, 4.0), (2, 1.0)])
         self.assertEqual([len(c) for _k, c, _s in pieces], [16000 * 6, 16000 * 4, 16000])
         self.assertEqual(owner, [4, 4, 7])
 

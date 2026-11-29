@@ -2,27 +2,12 @@
 import os
 import time
 
-# Encoder is 25 Hz / 400 frames per 16 s; only groups shorter than 4 s get that floor (9s×10 must not pad to T=400).
-MIN_INTEL_GPU_AUDIO_SAMPLES = 256000
-MIN_INTEL_GPU_ENCODER_FRAMES = 400
-# Only groups shorter than this get the 16s / 400-frame floor.
-MIN_GROUP_FLOOR_SAMPLES = 64000
 AUDIO_PAD = "<|audio_pad|>"
 # Traced encoder view is n_window*2. A remainder cannot become [1,128,N,100].
 MEL_WINDOW = 100
 # Official Qwen3-ASR hardcodes these; the exported IR has no generation_config.
 EOS_TOKEN_ID = 151643
 IM_END_TOKEN_ID = 151645
-
-
-def planned_seconds(n_samples):
-    """What one clip costs a group in padded seconds, floor included. A clip under the group
-    floor is priced as the floor: in a group of such clips every one is encoded at 16 s, and a
-    planner pricing 45 clips of 2.9 s as 130 s sent 720 s to a sliced B70, which refused it.
-    In a group with a longer clip the floor does not apply and this over-prices, never under."""
-    if n_samples < MIN_GROUP_FLOOR_SAMPLES:
-        return MIN_INTEL_GPU_AUDIO_SAMPLES / 16000.0
-    return n_samples / 16000.0
 
 
 def pad_mel_time(features, window=MEL_WINDOW):
@@ -64,8 +49,8 @@ def last_logits(logits, batch):
     return a
 
 
-def stack_encoder_hiddens(hiddens, min_t=MIN_INTEL_GPU_ENCODER_FRAMES):
-    """[1, T, H] (or [T, H]) clips -> [B, max(min_t, longest), H], zero-padded."""
+def stack_encoder_hiddens(hiddens):
+    """[1, T, H] (or [T, H]) clips -> [B, longest, H], zero-padded."""
     import numpy as np
 
     arrs = []
@@ -77,7 +62,7 @@ def stack_encoder_hiddens(hiddens, min_t=MIN_INTEL_GPU_ENCODER_FRAMES):
             raise RuntimeError("encoder hidden states must be [1,T,H] or [T,H], got %s"
                                % (a.shape,))
         arrs.append(a)
-    max_t = max(max(a.shape[0] for a in arrs), int(min_t))
+    max_t = max(a.shape[0] for a in arrs)
     hidden = arrs[0].shape[1]
     out = np.zeros((len(arrs), max_t, hidden), dtype=np.float32)
     for i, a in enumerate(arrs):
@@ -367,15 +352,12 @@ class Engine:
         import numpy as np
 
         wavs = [np.asarray(c, dtype=np.float32).reshape(-1) for c in clips]
-        # 16 s / 400-frame floors are for 1s-class T crashes, not for 9 s.
-        short = max(len(w) for w in wavs) < MIN_GROUP_FLOOR_SAMPLES
-        if short:
-            floor = MIN_INTEL_GPU_AUDIO_SAMPLES
-            wavs = [np.pad(w, (0, floor - len(w))) if len(w) < floor else w for w in wavs]
+        # No silence beyond the group's longest clip: a 1 s 「好。」 padded to 16 s reads as
+        # "Hello.", on the official torch model too.
         max_n = max(len(w) for w in wavs)
         padded = [np.pad(w, (0, max_n - len(w))) if len(w) < max_n else w for w in wavs]
         t0 = time.monotonic()
-        hidden = self._encode(padded, min_t=(MIN_INTEL_GPU_ENCODER_FRAMES if short else 0))
+        hidden = self._encode(padded)
         encode_s = time.monotonic() - t0
         prompt = extend_audio_tokens(text_prompt, hidden.shape[1])
         t1 = time.monotonic()
@@ -388,7 +370,7 @@ class Engine:
               % (len(padded), encode_s, prompt_s, decode_s, hidden.shape[1]), flush=True)
         return raws
 
-    def _encode(self, wavs, min_t=MIN_INTEL_GPU_ENCODER_FRAMES):
+    def _encode(self, wavs):
         import numpy as np
 
         t0 = time.monotonic()
@@ -407,7 +389,7 @@ class Engine:
         infer_s = time.monotonic() - t1
         print("[ov-asr] feats=%.3fs infer=%.3fs n=%d" % (feats_s, infer_s, len(wavs)),
               flush=True)
-        return stack_encoder_hiddens(parts, min_t=min_t)
+        return stack_encoder_hiddens(parts)
 
     def _infer_encoder_many(self, features):
         import numpy as np
