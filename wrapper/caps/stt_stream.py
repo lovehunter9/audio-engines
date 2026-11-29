@@ -536,7 +536,7 @@ def _stream_prefix(asr, state):
 
 
 def _stream_decode(asr, state):
-    from qwen_asr.inference.utils import parse_asr_output
+    from ..asr_text import parse
 
     prefix = _stream_prefix(asr, state)
     if _is_ov():
@@ -544,7 +544,7 @@ def _stream_decode(asr, state):
     else:
         gen = _tf_generate(asr, state.prompt_raw + prefix, state.audio_accum, MAX_NEW_TOKENS)
     state._raw_decoded = prefix + gen
-    lang, txt = parse_asr_output(state._raw_decoded, user_language=state.force_language)
+    lang, txt = parse(state._raw_decoded, user_language=state.force_language)
     state.language, state.text = lang, txt
     state.chunk_id += 1
 
@@ -1525,7 +1525,10 @@ def _text_and_language(r):
             t = r.get("text")
         if lang is None:
             lang = r.get("language")
-    return (t or "").strip(), (lang or "").strip()
+    from ..asr_text import heard
+
+    lang, t = heard((lang or "").strip(), (t or "").strip())
+    return t, lang
 
 
 def _offline_transcribe(audio, language=None, context=""):
