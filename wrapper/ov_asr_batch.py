@@ -328,14 +328,14 @@ class Engine:
                 release()
 
     def generate_many(self, clips, language=None, context="", max_new_tokens=64):
-        from qwen_asr.inference.utils import parse_asr_output
+        from .asr_text import parse
 
         if not clips:
             return []
         raws = self._generate(clips, _text_prompt(context or "", language), max_new_tokens)
         out = []
         for raw in raws:
-            lang, text = parse_asr_output(raw or "", user_language=language)
+            lang, text = parse(raw, user_language=language)
             out.append(((text or "").strip(), (lang or language or "").strip()))
         return out
 
