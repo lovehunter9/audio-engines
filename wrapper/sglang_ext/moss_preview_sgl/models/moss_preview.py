@@ -16,6 +16,8 @@ from sglang.srt.models.qwen3 import Qwen3ForCausalLM
 from sglang.srt.models.qwen3_omni_moe import Qwen3OmniMoeAudioEncoder
 from sglang.srt.utils import add_prefix
 
+from moss_preview_sgl.common import attention_window_frames
+
 logger = logging.getLogger(__name__)
 
 
@@ -60,6 +62,9 @@ class MossForCausalLM(nn.Module):
         feats = [item.feature.reshape(item.feature.shape[-2], item.feature.shape[-1]) for item in items]
         lens = torch.tensor([f.shape[-1] for f in feats], dtype=torch.long, device=device)
         mel = torch.cat(feats, dim=-1).to(device=device, dtype=dtype)
+        self.audio_tower.n_window_infer = attention_window_frames(
+            max(f.shape[-1] for f in feats), chunk_frames=self.audio_tower.n_window * 2
+        )
         hidden = self.audio_tower(mel, feature_lens=lens).last_hidden_state
         return self.audio_adapter(hidden)
 

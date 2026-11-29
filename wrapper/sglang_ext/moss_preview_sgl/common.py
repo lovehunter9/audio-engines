@@ -23,6 +23,16 @@ def num_audio_tokens(mel_frames: int) -> int:
     return ((feat - 1) // 2 + 1 - 1) // 2 + 1 + (mel_frames // 100) * 13
 
 
+def attention_window_frames(mel_frames: int, chunk_frames: int = 100, minimum: int = 800) -> int:
+    """n_window_infer that puts a whole clip in one audio-tower attention window.
+
+    The reference pipeline runs the tower with sdpa, which ignores cu_seqlens, so every clip
+    gets global attention; the leaderboard numbers come from that. SGLang honours the
+    checkpoint's 800-frame windows, which shifts the audio features by ~30% and costs WER.
+    """
+    return max(minimum, -(-mel_frames // chunk_frames) * chunk_frames)
+
+
 def build_input_ids(mel_frames: int) -> tuple[list[int], tuple[int, int]]:
     n = num_audio_tokens(mel_frames)
     start = len(PROMPT_PREFIX)
