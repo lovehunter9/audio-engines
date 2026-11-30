@@ -1,4 +1,4 @@
-"""Preserve complete English lexical tokens across stable ASR increments."""
+"""Preserve split numeric/hyphen tokens; leave ordinary ASR increments intact."""
 import asyncio
 import hashlib
 import json
@@ -36,8 +36,11 @@ class ContinuityQueue(asyncio.Queue):
                 self.finish_token()
             elif self.pending:
                 tail = re.search(r'\S+$', self.pending)
-                self.release(self.pending[:tail.start()])
-                self.pending = self.pending[tail.start():]
+                if re.search(r'[\d-]', tail.group()):
+                    self.release(self.pending[:tail.start()])
+                    self.pending = self.pending[tail.start():]
+                else:
+                    self.finish_token()
             return
         if item is None:
             self.finish_token()
@@ -47,10 +50,10 @@ class ContinuityQueue(asyncio.Queue):
             if not exact:
                 raise RuntimeError('ASR source continuity lost input')
             self.audit_path.write_text(json.dumps({
-                'state': 'lexical_ASR_to_MT_continuity_exact', 'input_chars': self.input_chars,
+                'state': 'numeric_tail_ASR_to_MT_continuity_exact', 'input_chars': self.input_chars,
                 'output_chars': self.output_chars, 'received_sha256': self.received.hexdigest(),
                 'released_sha256': self.released.hexdigest(), 'pending_chars': 0,
-                'admission': 'complete lexical tokens; no sentence aggregation; reset/EOS releases final token',
+                'admission': 'numeric/hyphen tail only; ordinary increments intact; reset/EOS releases pending tail',
             }, indent=2) + '\n')
 
 
