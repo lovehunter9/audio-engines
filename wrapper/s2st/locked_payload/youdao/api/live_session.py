@@ -72,7 +72,7 @@ class LiveSession(FileSession):
                              'input_format': 'f32le', 'input_sample_rate': 16000, 'input_channels': 1,
                              'voice': '', 'audio_transport': 'binary'} if self.family == 'tencent' else
                             {'type': 'init', 'direction': self.direction, 'latency_mode': 'native',
-                             'force_break_threshold': 15, 'punct_force': True, 'idle_force_seconds': .8, 'terms': []})
+                             'force_break_threshold': 15, 'punct_force': True, 'idle_force_seconds': 0.0 if self.direction == 'en2zh' else .8, 'terms': []})
                     (self.directory / 'official-init-frame.json').write_text(json.dumps(init, indent=2) + '\n')
                     await socket.send(json.dumps(init))
                     while True:
