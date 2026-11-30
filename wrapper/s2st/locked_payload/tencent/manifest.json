@@ -20,7 +20,7 @@
     "common/frozen_s2st/spoken_numbers.py": "f5273740b3bb77595143a95636b51df0b4b4d648d863e730b5c8d030c0012fae",
     "common/frozen_s2st/spoken_scores.py": "8be3173fd55a433e9986dc82eadb524ae133c6796fb3e71a2a6cfc658ee96c9a",
     "common/ming_independent_fragment_worker.py": "a19bce188c625b6a1bc59cc38067cedf6be6ff38ca0c99a8927af554ab464928",
-    "common/warm_frozen_ming.py": "0b7396f82dc04283c1473d006c8de3c895e9d83b4944c8d2bed4e69c9099e823",
+    "common/warm_frozen_ming.py": "151573b4e4720d614648bc410a7965bff159abfeecdbe438a8928577fbc9d572",
     "common/youdao_receive.py": "f37adf4a91062481586daa5a6b31a19a771d5c53015f2aa7f90b86e55d3d9fa9",
     "ming-native/audio_tokenizer/audio_encoder.py": "e4abe68040b5b5ed49994a323a09dafbbb6c0e7c56dfa67d65711a5df68392b6",
     "ming-native/audio_tokenizer/configuration_audio_vae.py": "9d4f25c6a14310fc00ba3e84aaadcda8be5e8de5a67a39afda674fd54ed44702",
@@ -301,9 +301,9 @@
       "sha256": "a19bce188c625b6a1bc59cc38067cedf6be6ff38ca0c99a8927af554ab464928"
     },
     {
-      "source": "src/common/warm_frozen_ming.py",
+      "source": "src/engine/locked/tencent/warm_frozen_ming.py",
       "target": "common/warm_frozen_ming.py",
-      "sha256": "0b7396f82dc04283c1473d006c8de3c895e9d83b4944c8d2bed4e69c9099e823"
+      "sha256": "151573b4e4720d614648bc410a7965bff159abfeecdbe438a8928577fbc9d572"
     },
     {
       "source": "src/common/youdao_receive.py",
