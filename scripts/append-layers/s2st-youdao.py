@@ -31,3 +31,5 @@ with tarfile.open(args.layer, 'a') as archive:
 if family == 'youdao':
     subprocess.run([sys.executable, str(Path(__file__).parents[1] / 'append-youdao-gpu-client.py'),
                     '--platform', args.platform, '--layer', args.layer], check=True)
+    subprocess.run([sys.executable, str(Path(__file__).parents[1] / "append-youdao-asr-sleep.py"),
+                    "--platform", args.platform, "--layer", args.layer], check=True)
