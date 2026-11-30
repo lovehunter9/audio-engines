@@ -170,7 +170,7 @@
     "tencent/official_runtime_source_identity.py": "a9f8c3416843ff2a4d60475f92d069d314f63dd45c47010e203594ab0f60ea26",
     "tencent/runtime_cuda_libraries.py": "3a56b9e3357efa7d4cbef5de380bb7531d14ce7a3303d042e725457e58ae1a77",
     "tencent/tencent_original_cli_ming_flush.py": "16896c31bf9a3da47713ec70dd7057a753c579f72aaaa26191c39e9cd8e8655d",
-    "tencent/tencent_revised_rpc.py": "93eeb754e34496a65dfea343405527d443cf8655a2d3c8f23e347a958542d6a6",
+    "tencent/tencent_revised_rpc.py": "9df851d25b1ecb9729694150c113a109c7f0bd3ce3af5c2638c61a3919d02c15",
     "tencent-reference.toml": "9ed0f440e69d4e1197bf78c2433b530a5278bace34e8c8ac82f0786782d1d566",
     "tencent/gpu_handoff.py": "8622158f4d24eb50d7c120021ec57a6bbe068efcff22e4a760a88a591d844431"
   },
@@ -183,7 +183,7 @@
     {
       "source": "src/engine/locked/tencent/tencent_revised_rpc.py",
       "target": "tencent/tencent_revised_rpc.py",
-      "sha256": "93eeb754e34496a65dfea343405527d443cf8655a2d3c8f23e347a958542d6a6"
+      "sha256": "9df851d25b1ecb9729694150c113a109c7f0bd3ce3af5c2638c61a3919d02c15"
     },
     {
       "source": "src/quantized/conformance_20261125/official_audio_features.py",
