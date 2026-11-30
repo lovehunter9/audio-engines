@@ -25,6 +25,7 @@ async def upstream_services(options, out, state, save, common_env):
     native = ROOT / 'results/revised-youdao-native-20261125'
     libraries = [*library_directories(), str(native), str(ROOT / 'sources/quantized-003-snapshot/youdao/sources/llama.cpp/build/bin')]
     mt_env = dict(env, LD_LIBRARY_PATH=':'.join(libraries))
+    mt_env['GGML_CUDA_DISABLE_GRAPHS'] = '1'
     for name in list(mt_env):
         if name.startswith('LLAMA_ARG_'):
             mt_env.pop(name)
