@@ -9,7 +9,7 @@
     "api/file_session.py": "3518d341ff20ca8c9ea312c357583e9aff2cb3218ef413664b79935ca40f8e36",
     "api/integrity.py": "8ff0a0317837198778b8cee3bb08b5b77de2c478a24d6f6678465cfd1b9c0b54",
     "api/layout.py": "dc482b870d138848ac632ff25cd78e2031c8292cbe7d76f388ddb9ef0c2ea752",
-    "api/lifecycle.py": "039efcc911d8b81f417ae2b2d851320699331d2f8826806ac2440946547aa622",
+    "api/lifecycle.py": "6b1be66e5a57c496c533adb04e571f6256917b142fc71b7c42d979b13136f064",
     "api/live_session.py": "3eec663f8b150205a766f3fade71a8f204e5e2edf5a7bc67e38d4d8b1ab0bf02",
     "common/frozen_ming_sink.py": "b6c3304eb810a12e79dc97e77ae50e11da9337078410808fba3ff4d59925e2f1",
     "common/frozen_s2st/clause.py": "24e557b3c7012c85113ec8f797c97d27db1e5079498153eb158f7b7b6f68cdf7",
@@ -1053,7 +1053,7 @@
     {
       "source": "src/engine/locked/lifecycle.py",
       "target": "api/lifecycle.py",
-      "sha256": "039efcc911d8b81f417ae2b2d851320699331d2f8826806ac2440946547aa622"
+      "sha256": "6b1be66e5a57c496c533adb04e571f6256917b142fc71b7c42d979b13136f064"
     },
     {
       "source": "src/engine/locked/integrity.py",
@@ -1080,7 +1080,7 @@
     "comments": "Authored Python comments compacted with AST equality; official sources and license notices preserved"
   },
   "runtime_handoff": {
-    "scope": "API parent and CUDA children only; no model or platform changes",
+    "scope": "CUDA children; API parent retains platform client",
     "idle_release_ms": 50
   }
 }

@@ -72,6 +72,7 @@ async def services(family, cache, models, role='s2st'):
             env.update(LD_LIBRARY_PATH=':'.join(library_directories()), OMP_NUM_THREADS='4')
         from gpu_handoff import child_environment
         env = child_environment(env)
+        env['GGML_CUDA_DISABLE_GRAPHS'] = '1'
         command = [str(ROOT / 'envs/tencent-model/bin/python'), str(bundle / 'live_tencent_app.py'),
                    '--config', str(config), '--output', str(directory / 'app-runtime')]
         (directory / 'frontend-command.json').write_text(json.dumps(command, indent=2) + '\n')

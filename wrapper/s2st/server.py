@@ -21,8 +21,9 @@ def build_app(supports):
 
 
 def main(supports):
-    from .parent_handoff import activate
-    activate(os.environ.get('AUDIO_BASE', '').removeprefix('s2st-'))
+    if os.environ.get('AUDIO_BASE') == 's2st-youdao':
+        from .parent_handoff import activate
+        activate('youdao')
     import uvicorn
     uvicorn.run(build_app(supports), host='0.0.0.0', port=int(os.getenv('ENGINE_PORT', '8000')),
                 ws_ping_interval=None, ws_ping_timeout=None)

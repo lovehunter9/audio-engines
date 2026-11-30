@@ -1077,7 +1077,7 @@
     "comments": "Authored Python comments compacted with AST equality; official sources and license notices preserved"
   },
   "runtime_handoff": {
-    "scope": "API parent and CUDA children only; no model or platform changes",
+    "scope": "API parent and CUDA children",
     "idle_release_ms": 50
   }
 }
