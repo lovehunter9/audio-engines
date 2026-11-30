@@ -73,8 +73,6 @@ class LiveSession(FileSession):
                              'voice': '', 'audio_transport': 'binary'} if self.family == 'tencent' else
                             {'type': 'init', 'direction': self.direction, 'latency_mode': 'native',
                              'force_break_threshold': 15, 'punct_force': True, 'idle_force_seconds': .8, 'terms': []})
-                    if self.family == 'tencent' and self.direction == 'zh2en':
-                        init['response_mode'] = 'short_chunk'
                     (self.directory / 'official-init-frame.json').write_text(json.dumps(init, indent=2) + '\n')
                     await socket.send(json.dumps(init))
                     while True:
