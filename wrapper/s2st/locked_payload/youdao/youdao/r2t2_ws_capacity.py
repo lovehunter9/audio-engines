@@ -201,7 +201,7 @@ current_file_dir = os.path.dirname(os.path.abspath(__file__))
 WAV_STORE_DIR = os.path.join(current_file_dir,"wav_tmp_store")
 os.makedirs(WAV_STORE_DIR, exist_ok=True)
 
-CHUNK_ASR_SECONDS = 1.0
+CHUNK_ASR_SECONDS = 2.0
 CHUNK_ASR_SIZE = int(CHUNK_ASR_SECONDS * SAMPLING_RATE)
 STEP_MS = int(CHUNK_ASR_SECONDS * 1000)
 LOOKAHEAD_MS = 160
