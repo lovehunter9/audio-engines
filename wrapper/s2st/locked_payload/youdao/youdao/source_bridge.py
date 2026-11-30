@@ -1,7 +1,8 @@
-"""Audit the original stable ASR increments without adding a sentence barrier."""
+"""Preserve complete English lexical tokens across stable ASR increments."""
 import asyncio
 import hashlib
 import json
+import re
 from pathlib import Path
 
 
@@ -12,30 +13,51 @@ class ContinuityQueue(asyncio.Queue):
         self.received = hashlib.sha256()
         self.released = hashlib.sha256()
         self.input_chars = self.output_chars = 0
+        self.pending = ''
+
+    def release(self, text):
+        if text:
+            super().put_nowait(text)
+            self.released.update(text.encode())
+            self.output_chars += len(text)
+
+    def finish_token(self):
+        self.release(self.pending)
+        self.pending = ''
 
     def put_nowait(self, item):
         if isinstance(item, str):
             self.received.update(item.encode())
             self.input_chars += len(item)
+            self.pending += item
+            if self.pending and (self.pending[-1].isspace() or
+                    (self.pending[-1] in '.!?,;:)' and
+                     not re.search(r'\d[.,]$', self.pending))):
+                self.finish_token()
+            elif self.pending:
+                tail = re.search(r'\S+$', self.pending)
+                self.release(self.pending[:tail.start()])
+                self.pending = self.pending[tail.start():]
+            return
+        if item is None:
+            self.finish_token()
         super().put_nowait(item)
-        if isinstance(item, str):
-            self.released.update(item.encode())
-            self.output_chars += len(item)
-        elif item is None and self.audit_path:
+        if item is None and self.audit_path:
             exact = self.input_chars == self.output_chars and self.received.digest() == self.released.digest()
             if not exact:
                 raise RuntimeError('ASR source continuity lost input')
             self.audit_path.write_text(json.dumps({
-                'state': 'raw_ASR_to_MT_continuity_exact', 'input_chars': self.input_chars,
+                'state': 'lexical_ASR_to_MT_continuity_exact', 'input_chars': self.input_chars,
                 'output_chars': self.output_chars, 'received_sha256': self.received.hexdigest(),
                 'released_sha256': self.released.hexdigest(), 'pending_chars': 0,
-                'admission': 'original official stable increments; no extra sentence aggregation',
+                'admission': 'complete lexical tokens; no sentence aggregation; reset/EOS releases final token',
             }, indent=2) + '\n')
 
 
 def install(server, audit_path=None):
     cls = server.SpeechSession
     original_init = cls.__init__
+    original_update = cls._on_asr_update
 
     def initialize(self, *args, **kwargs):
         original_init(self, *args, **kwargs)
@@ -43,6 +65,20 @@ def install(server, audit_path=None):
             self._translation_queue = ContinuityQueue(audit_path)
 
     cls.__init__ = initialize
+
+    async def update(self, value):
+        if self.direction != 'en2zh':
+            return await original_update(self, value)
+        if value.text:
+            await self.send({'type': 'asr', 'text': value.text, 'reset': value.reset})
+            self._translation_queue.put_nowait(value.text)
+            self._arm_idle_timer()
+        if value.reset:
+            self._cancel_idle_timer()
+            self._translation_queue.finish_token()
+            self._translation_queue.put_nowait(server._FLUSH)
+
+    cls._on_asr_update = update
 
 
 if __name__ == 'source_bridge':
