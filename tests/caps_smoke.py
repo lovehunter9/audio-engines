@@ -4493,7 +4493,9 @@ class FakeKokoroPipeline:
 
     def __call__(self, text, voice=None, speed=1, split_pattern=None):
         self.calls.append((text, voice, speed))
-        yield types.SimpleNamespace(audio=FakeKokoroAudio(12000))
+        # misaki yields no tokens for CJK, English words written inside it included.
+        if not any("\u4e00" <= ch <= "\u9fff" for ch in text):
+            yield types.SimpleNamespace(audio=FakeKokoroAudio(12000))
 
 
 def install_kokoro():
@@ -4551,6 +4553,21 @@ def t_kokoro():
         check("kokoro stream refuses mp3",
               c.post("/v1/audio/speech", json={"input": "hi", "response_format": "mp3",
                                                "stream": True}).status_code == 400)
+        zh = "正在查找OpenAI的最新新闻。"
+        for stream in (False, True):
+            rz = c.post("/v1/audio/speech", json={"input": zh, "response_format": "pcm",
+                                                  "stream": stream})
+            check("kokoro refuses text it cannot speak rather than answering silence (stream=%s)"
+                  % stream, rz.status_code == 422 and "English only" in rz.text,
+                  (rz.status_code, rz.text[:120]))
+        rm = c.post("/v1/audio/speech", json={
+            "input": zh * 2 + "\nHere is the latest OpenAI news for today.", "response_format": "pcm",
+            "stream": True})
+        check("kokoro streams what it can speak when an earlier sentence has nothing to say",
+              rm.status_code == 200 and len(rm.content) == 12000 * 2, (rm.status_code, len(rm.content)))
+        rb0 = c.post("/v1/audio/speech/batch", json={"items": [{"input": "one"}, {"input": zh}]})
+        check("kokoro batch refuses an item it cannot speak", rb0.status_code == 422,
+              (rb0.status_code, rb0.text[:120]))
         r2 = c.post("/v1/audio/speech?async=1", json={"input": "hello"})
         check("kokoro async 202", r2.status_code == 202, (r2.status_code, r2.text[:120]))
         if r2.status_code == 202:

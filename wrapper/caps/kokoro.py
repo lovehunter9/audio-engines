@@ -187,6 +187,17 @@ def _synthesize_blocking(text, voice, speed):
     return audio
 
 
+UNSPEAKABLE = ("Kokoro speaks English only, and nothing in this input could be read aloud; "
+               "misaki drops CJK text, along with English words written inside it")
+
+
+def _speak(text, voice, speed):
+    audio = _synthesize_blocking(text, voice, speed)
+    if not len(audio):
+        raise HTTPException(status_code=422, detail=UNSPEAKABLE)
+    return audio
+
+
 def _encode(audio, fmt):
     pcm = np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0)
     if fmt == "pcm":
@@ -279,10 +290,18 @@ def build_app(supports):
                                 detail="stream supports response_format pcm or wav; %s only exists "
                                        "as a whole file" % fmt)
         parts = chunks(text)
+        # Status and headers go out with the first audio, so a reply with nothing to say must be
+        # refused before then.
+        first = np.zeros(0, dtype=np.float32)
+        while parts and not len(first):
+            first = await asyncio.to_thread(_synthesize_blocking, parts.pop(0), voice, speed)
+        if not len(first):
+            raise HTTPException(status_code=422, detail=UNSPEAKABLE)
 
         async def body():
             if fmt == "wav":
                 yield _wav_stream_header()
+            yield _encode(first, "pcm")
             for part in parts:
                 audio = await asyncio.to_thread(_synthesize_blocking, part, voice, speed)
                 yield _encode(audio, "pcm")
@@ -303,7 +322,7 @@ def build_app(supports):
 
         def _work(ctx):
             ctx.progress(ratio=0.0, stage="synthesis")
-            audio = _synthesize_blocking(text, voice, speed)
+            audio = _speak(text, voice, speed)
             ctx.meter(output_seconds=seconds(audio, SR))
             out = _encode(audio, fmt)
             ctx.progress(ratio=1.0, stage="done")
@@ -338,7 +357,7 @@ def build_app(supports):
             ctx.progress(ratio=0.0, stage="batch", done=0, total=n)
             out = []
             for i, (text, fmt, voice, speed) in enumerate(rows):
-                audio = _synthesize_blocking(text, voice, speed)
+                audio = _speak(text, voice, speed)
                 ctx.meter(output_seconds=seconds(audio, SR))
                 out.append({"index": i, "format": fmt, "sample_rate": SR,
                             "audio": base64.b64encode(_encode(audio, fmt)).decode("ascii")})
