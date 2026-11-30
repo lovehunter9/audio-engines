@@ -1,12 +1,9 @@
-"""Original SimulInfer app/session, with only its model-call transport replaced.
-
-The author GGUF implementation lacks a model server. This adapter preserves
-the original app's session settings, VAD, WAIT, prompt/history, ST and EOF.
-"""
+"""Native transport adapter with an explicit WS-only official ST wait threshold trial."""
 import argparse
 import asyncio
 import dataclasses
 import hashlib
+import functools
 import json
 from pathlib import Path
 
@@ -15,12 +12,18 @@ import uvicorn
 ROOT = Path('/home/olares/s2st-original-check-20261123')
 
 
+def live_settings(original, *args, **kwargs):
+    selected = original(*args, **kwargs)
+    return dataclasses.replace(selected, st_wait_chunks=2) if kwargs.get("transport") == "ws" else selected
+
+
 async def serve(options):
     from simulinfer.config import load
     from simulinfer import app, translation
     from tencent_revised_rpc import NativeAPI, NativePool
 
     settings = load(options.config)
+    app.session_settings = functools.partial(live_settings, app.session_settings)
     # The native GGUF program has no HTTP /models endpoint. Preserve the
     import httpx
     from simulinfer.model_discovery import discover
@@ -83,8 +86,9 @@ async def serve(options):
         'original_translation_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
         'original_app_sha256': hashlib.sha256(Path(app.__file__).read_bytes()).hexdigest(),
         'settings': dataclasses.asdict(settings), 'special_tokens': specials,
-        'unchanged': ['official app/session-settings', 'VAD configuration/CPU placement',
-                      'source/frame schedule', 'WAIT/ST/EOF', 'prompt render and history',
+        'live_policy': {'transport': 'ws', 'st_wait_chunks': 2, 'baseline_st_wait_chunks': 4},
+        'unchanged': ['official VAD configuration/CPU placement',
+                      'source/frame schedule', 'native WAIT decisions/ST implementation/EOF', 'prompt render and history',
                       'native greedy and no-repeat3 policy', 'external frozen MING'],
         'compatibility': ['Replace ChatAPI model transport only',
                           'Original model discovery uses local metadata transport because native GGUF has no HTTP /models',
