@@ -15,6 +15,41 @@ import uvicorn
 ROOT = Path('/home/olares/s2st-original-check-20261123')
 
 
+async def prime_native(translation, settings, pool, output):
+    import time
+    import wave
+    import numpy as np
+
+    started = time.monotonic()
+    with wave.open(str(ROOT / 'inputs/zh2en-01-tech.wav'), 'rb') as source:
+        if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, 16000):
+            raise RuntimeError('Startup source differs from the approved PCM format')
+        pcm = source.readframes(160000)
+    if hashlib.sha256(pcm).hexdigest() != '074cd19e0924ff3f652859c8418ddf31bf7e4ecf277f2d9c93a1fb00560e1da7':
+        raise RuntimeError('Startup source differs from the approved ten-second prefix')
+    session = translation.VLLMSession(None, settings, 'target_only', 'zh-en')
+    terminal = None
+    try:
+        async for event in session.push(np.frombuffer(pcm, '<i2').astype(np.float32) / 32768):
+            pass
+        async for event in session.finish():
+            if event.get('event') == 'done':
+                terminal = event
+        if not terminal or terminal.get('duration_ms') != 10000:
+            raise RuntimeError('Startup inference did not consume the approved prefix')
+    finally:
+        try:
+            await session.close()
+        finally:
+            await pool.reset()
+    (output / 'startup-prime.json').write_text(json.dumps({
+        'scope': 'Excluded startup inference before HTTP readiness; no TTS request',
+        'source_pcm_sha256': hashlib.sha256(pcm).hexdigest(),
+        'frames': 160000, 'elapsed_seconds': time.monotonic() - started,
+        'official_session': True, 'native_sequences_reset': [0, 1],
+    }, indent=2) + '\n')
+
+
 async def serve(options):
     from simulinfer.config import load
     from simulinfer import app, translation
@@ -78,6 +113,11 @@ async def serve(options):
         if len(result['tokens']) != 1:
             raise RuntimeError('Quantized tokenizer lacks an original special token')
         specials[piece] = result['tokens'][0]
+    try:
+        await prime_native(translation, settings, pool, options.output)
+    except BaseException:
+        await pool.close()
+        raise
     receipt = {
         'model_transport': 'Native GGUF calls; not the unsupported upstream llama-server',
         'original_translation_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
