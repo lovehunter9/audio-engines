@@ -38,6 +38,7 @@ class NativePool:
         env=os.environ.copy()
         env.pop('MTMD_TEST_RESPONSE_MARKER',None)
         env.update(json.loads((self.root/'results/runtime-env.json').read_text()))
+        env['CUDA_MODULE_LOADING'] = 'EAGER'
         for key in list(env):
             if key.startswith('LLAMA_ARG_'):env.pop(key)
         from official_audio_features import OfficialFeatureCache
