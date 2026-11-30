@@ -172,7 +172,7 @@
     "youdao/r6_gpu_queue.py": "a13d78bd97a3d4ff2ac539be55156041af98474c07646873622a38ce7b6f6e2b",
     "youdao/r6_stage_proxy.py": "74e0acd754587dd97c72564f5097ecff13abad35daa93986bb257219998698f9",
     "youdao/runtime_cuda_libraries.py": "3a56b9e3357efa7d4cbef5de380bb7531d14ce7a3303d042e725457e58ae1a77",
-    "youdao/source_bridge.py": "0f71e95e57d1d01bd12ece75117cc195def9c29601a4a33670b7d6a9290a1217",
+    "youdao/source_bridge.py": "210d6a1008c7fc529a23d5e278a2345bd691d610be0256cbe5a3f335be871ae2",
     "youdao/start_bridge.sh": "b3acfa2017cfdeca80b10c1cb8a197d0fd5edaaebdbb4ec1e780ad17434918ad",
     "youdao/tencent_revised_rpc.py": "54d04a09c997efa931e1f1d7b9eab85362c4e95bac4e20e8c738b7ed45e8bcfe",
     "youdao/upstream_services.py": "c1fec3d95523e5f59821ef40931ad1b3e962f92593d63e847d50854fcebabb68",
@@ -226,9 +226,9 @@
       "sha256": "7a7acb4a717c9f939728ee3dfc7ea13c2f3e4ec22b02a67e3b13d2917708a380"
     },
     {
-      "source": "src/engine/release_20261127/wrapper/s2st/locked_payload/youdao/youdao/source_bridge.py",
+      "source": "src/engine/locked/youdao/source_bridge.py",
       "target": "youdao/source_bridge.py",
-      "sha256": "0f71e95e57d1d01bd12ece75117cc195def9c29601a4a33670b7d6a9290a1217"
+      "sha256": "210d6a1008c7fc529a23d5e278a2345bd691d610be0256cbe5a3f335be871ae2"
     },
     {
       "source": "src/engine/locked/youdao/start_bridge.sh",
