@@ -250,6 +250,31 @@ def build_app(family, args, supports):
     async def translate_live(socket: WebSocket):
         await socket.accept()
         worker = receiving = session = None
+        disconnected = False
+
+        async def deliver(event):
+            nonlocal disconnected
+            if disconnected:
+                return
+            try:
+                await socket.send_json(event)
+            except (RuntimeError, WebSocketDisconnect):
+                disconnected = True
+
+        async def drain_received():
+            ending = None
+            with CancelScope(shield=True):
+                try:
+                    if worker and session and not worker.done():
+                        if not session.ended:
+                            ending = asyncio.create_task(session.end())
+                            await asyncio.wait([ending, worker], return_when=asyncio.FIRST_COMPLETED)
+                        await asyncio.gather(worker, return_exceptions=True)
+                finally:
+                    if ending:
+                        ending.cancel()
+                        await asyncio.gather(ending, return_exceptions=True)
+
         try:
             available()
             init = await asyncio.wait_for(socket.receive_json(), 30)
@@ -257,7 +282,7 @@ def build_app(family, args, supports):
             if init.get('sample_rate', 16000) != 16000 or init.get('format', 'pcm_s16le') != 'pcm_s16le':
                 raise ValueError('Live input requires mono PCM16 at16000Hz')
             session = LiveSession(state['context'], family, init['direction'])
-            worker = asyncio.create_task(invoke(session, socket.send_json))
+            worker = asyncio.create_task(invoke(session, deliver))
             await socket.send_json({'type': 'ready', 'sample_rate': 16000, 'format': 'pcm_s16le',
                                     'source_tail': 'Caller supplies its exact source; no hidden silence/padding'})
             while True:
@@ -277,7 +302,10 @@ def build_app(family, args, supports):
                     break
                 else:
                     raise ValueError('Expected PCM16 bytes or a single end record')
-        except (WebSocketDisconnect, asyncio.CancelledError):
+        except WebSocketDisconnect:
+            disconnected = True
+            await drain_received()
+        except asyncio.CancelledError:
             pass
         except Exception as error:
             try:

@@ -5,7 +5,7 @@
   "default_task_role": "s2st",
   "files_sha256": {
     "api/__init__.py": "cb4d9e41f4c7d0e854d49d6240c8f03520375a154b5dbe4dea0bed5b5cbf6399",
-    "api/api.py": "dab8e3bcc8db0574bfdc0768d6b7c87881065ce1c16f11ccf3074a4d1c942dde",
+    "api/api.py": "397c0ca455011b110293c5d80b7c2a58904d02db10d91f631c94d2d96d8593a7",
     "api/file_session.py": "3518d341ff20ca8c9ea312c357583e9aff2cb3218ef413664b79935ca40f8e36",
     "api/integrity.py": "8ff0a0317837198778b8cee3bb08b5b77de2c478a24d6f6678465cfd1b9c0b54",
     "api/layout.py": "dc482b870d138848ac632ff25cd78e2031c8292cbe7d76f388ddb9ef0c2ea752",
@@ -1046,9 +1046,9 @@
       "sha256": "3518d341ff20ca8c9ea312c357583e9aff2cb3218ef413664b79935ca40f8e36"
     },
     {
-      "source": "src/engine/release_20261127/wrapper/s2st/locked_payload/tencent/api/api.py",
+      "source": "src/engine/locked/api.py",
       "target": "api/api.py",
-      "sha256": "dab8e3bcc8db0574bfdc0768d6b7c87881065ce1c16f11ccf3074a4d1c942dde"
+      "sha256": "397c0ca455011b110293c5d80b7c2a58904d02db10d91f631c94d2d96d8593a7"
     },
     {
       "source": "src/engine/locked/lifecycle.py",
