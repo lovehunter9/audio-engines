@@ -246,6 +246,7 @@ passes. For the same reason the build's final import check must go **through**
 | `dasheng` | `beclab/audio-dasheng` | `sound_fx` | Dasheng-AudioGen diffusion (in-process transformers) | in progress |
 | `soulx` | `beclab/audio-soulx` | `tts_dialogue` | SoulX-Podcast (in-process, cloned at build) | in progress |
 | `crispasr` | `beclab/audio-crispasr` | `tts` | Voxtral-4B-TTS on CrispASR ggml (in-process, amd64 only) | in progress |
+| `kokoro-xpu` | `beclab/audio-kokoro-xpu` | `tts` | Kokoro-82M English presets on PyTorch XPU (discrete Intel Arc, amd64 only), CPU without a card | in progress |
 | `firered` | `beclab/audio-firered` | `tts`, `tts_clone`, `tts_design` | FireRedTTS3-Instruct in-process (OpenAI and ElevenLabs) | in progress |
 | `breeze` | `beclab/audio-breeze` | `tts`, `tts_clone`, `tts_design` | Breeze TTS 2 in-process (OpenAI and ElevenLabs) | in progress |
 | `breezeov` | `beclab/audio-breeze-ov` | `tts`, `tts_clone`, `tts_design` | Breeze TTS 2 → OpenVINO GPU (amd64) | in progress |
@@ -738,6 +739,25 @@ in a preset voice. And the binding exposes whole-utterance synthesis only, so
 `stream=1` is sentence-scoped, which is why this base mounts no WebSocket route.
 Output is watermarked: `synthesize()` marks its audio and the unmarked variant
 needs an explicit EU AI Act Art. 50 attestation, which is deliberately not given.
+
+**`kokoro-xpu`.** Kokoro-82M is a StyleTTS 2 decoder, not an autoregressive
+loop: a sentence is one forward pass, about 0.1 to 0.4 s on an Arc Pro B70 for 2
+to 20 s of speech. That is why it exists next to `qwen3ttsov` on Intel cards
+shared with an LLM: Qwen3-TTS decodes a frame every 80 ms for the whole reply and
+halved llama.cpp's decode speed on the same card, Kokoro keeps the card busy for
+a few percent of playback. English only (`a*` and `b*` voice packs): the Chinese
+voices of the v1.1-zh weights drop or mangle embedded English. The deps image is
+the `diarasr-xpu` one plus kokoro, misaki and the spaCy English pipeline, which
+misaki would otherwise download on first use. The one non-obvious piece is
+`wrapper/conv_buckets.py`. oneDNN on XPU builds a convolution primitive for every
+input length, about 8 ms each, and Kokoro runs 93 of them per utterance, so every
+sentence of a length not seen before cost ~0.8 s. Each `Conv1d` and
+`ConvTranspose1d` input is zero-padded along time to a 1.25x bucket and the
+output cropped back. A zero-padded conv reads zeros past the end anyway, so the
+kept samples are the same numbers (`tests/test_conv_buckets.py`), and the load
+compiles every bucket each conv can meet up to 500 phonemes, ~950 primitives in
+about 20 s. The whole-utterance shape also means `stream=1` is sentence-scoped,
+with no WebSocket route.
 
 **`firered` / `breeze`.** Two bases, one HTTP surface (`wrapper/caps/tts_el.py`).
 Boss requirement is one llm-init instance that lists voices, clones, designs, and

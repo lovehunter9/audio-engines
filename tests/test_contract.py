@@ -28,6 +28,9 @@ EXPECTED_CAPABILITY_ENDPOINTS = {
     ("crispasr_tts", "tts", "POST", "/v1/audio/speech/batch"): {
         "async_supported": True,
     },
+    ("kokoro", "tts", "GET", "/v1/audio/voices"): {"async_supported": False},
+    ("kokoro", "tts", "POST", "/v1/audio/speech"): {"async_supported": True},
+    ("kokoro", "tts", "POST", "/v1/audio/speech/batch"): {"async_supported": True},
     ("diar", "diar", "POST", "/v1/audio/diarization"): {"async_supported": True},
     ("diar_asr", "stt", "POST", "/v1/audio/transcriptions"): {"async_supported": True},
     ("diar_asr", "diar", "POST", "/v1/audio/diarization"): {"async_supported": True},

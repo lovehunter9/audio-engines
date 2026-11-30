@@ -112,6 +112,10 @@ BASES = {
     "crispasr": [
         (("tts",), "crispasr_tts"),
     ],
+    # Kokoro-82M (English presets) on PyTorch XPU, CPU fallback; one forward pass per sentence.
+    "kokoro-xpu": [
+        (("tts",), "kokoro"),
+    ],
     # FireRedTTS3-Instruct: one weight does preset, clone, and design; tts_design advertises, HTTP mounts under tts.
     "firered": [
         (("tts", "tts_clone", "tts_design"), "firered"),
@@ -162,6 +166,7 @@ FAMILIES = {
     "sound_fx": "dasheng-audiogen",
     "tts_dialogue": "soulx-podcast",
     "crispasr_tts": "voxtral-tts",
+    "kokoro": "kokoro",
     "firered": "fireredtts3-instruct",
     "breeze": "breeze-tts-2",
     "ming": "ming-tts",
@@ -266,6 +271,15 @@ _MOUNTS = {
     ],
     # No WebSocket: the binding synthesizes whole utterances, so stream=1 is sentence-scoped.
     ("crispasr_tts", "tts"): [
+        ("POST", "/v1/audio/speech",
+         "Text to speech, OpenAI shape (JSON in, audio out; stream=1 streams sentence by sentence)",
+         True),
+        ("POST", "/v1/audio/speech/batch",
+         "Batch TTS (JSON items[] 1–32, base64 audio out)", True),
+        ("GET", "/v1/audio/voices", "List preset voices", False),
+    ],
+    # No WS: one forward pass per sentence, so stream=1 is sentence-scoped.
+    ("kokoro", "tts"): [
         ("POST", "/v1/audio/speech",
          "Text to speech, OpenAI shape (JSON in, audio out; stream=1 streams sentence by sentence)",
          True),
@@ -584,6 +598,9 @@ def _parameters(module, operation_id, path=""):
                 names.append("opus")
             params.append({"name": "response_format", "type": "string", "default": "wav",
                            "enum": names})
+    if module == "kokoro" and operation_id.startswith("speech.synthesize"):
+        params.append({"name": "speed", "type": "number", "default": 1.0, "minimum": 0.25,
+                       "maximum": 4.0})
     if module in ("firered", "breeze", "qwen3_voice", "ming") and operation_id.startswith(("speech.", "voice.settings")):
         params.extend([
             {"name": "speed", "type": "number", "default": 1.0, "minimum": 0.25, "maximum": 4.0},

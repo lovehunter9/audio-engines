@@ -4472,6 +4472,140 @@ def t_crispasr_not_ready():
             check("crispasr %s says why" % path, "missing" in r.text, r.text[:120])
 
 
+class FakeKokoroAudio:
+    def __init__(self, n):
+        self.n = n
+
+    def float(self):
+        return self
+
+    def cpu(self):
+        return self
+
+    def numpy(self):
+        return np.zeros((self.n,), dtype="float32")
+
+
+class FakeKokoroPipeline:
+    # 0.5 s per call so a streamed body says how many sentences were spoken.
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, text, voice=None, speed=1, split_pattern=None):
+        self.calls.append((text, voice, speed))
+        yield types.SimpleNamespace(audio=FakeKokoroAudio(12000))
+
+
+def install_kokoro():
+    import contextlib
+
+    from wrapper.caps import kokoro
+
+    fake_soundfile()
+    pipes = {"a": FakeKokoroPipeline(), "b": FakeKokoroPipeline()}
+    voices = ["af_heart", "am_michael", "bm_george"]
+    kokoro._state.update(ready=True, error=None, model=object(), pipelines=pipes,
+                         packs={v: "/voices/%s.pt" % v for v in voices}, voices=voices,
+                         device="cpu", no_grad=contextlib.nullcontext)
+    return kokoro, pipes
+
+
+def t_kokoro():
+    from fastapi.testclient import TestClient
+
+    cap, pipes = install_kokoro()
+    with TestClient(cap.build_app(["tts"])) as c:
+        advertises_tasks(c, "kokoro")
+        r = c.post("/v1/audio/speech", json={"input": "hello"})
+        check("kokoro sync 200", r.status_code == 200, (r.status_code, r.text[:120]))
+        check("kokoro an unnamed voice is the default", pipes["a"].calls[-1][1] == "/voices/am_michael.pt",
+              pipes["a"].calls[-1:])
+        check("kokoro an empty input is a 400",
+              c.post("/v1/audio/speech", json={"input": "  "}).status_code == 400)
+        check("kokoro an unknown voice is a 400",
+              c.post("/v1/audio/speech", json={"input": "hi", "voice": "zf_xiaobei"}).status_code == 400)
+        check("kokoro refuses ref_audio rather than answering in a preset",
+              c.post("/v1/audio/speech",
+                     json={"input": "hi", "ref_audio": "data:audio/wav;base64,AA"}).status_code == 400)
+        check("kokoro a speed out of range is a 400",
+              c.post("/v1/audio/speech", json={"input": "hi", "speed": 9}).status_code == 400)
+        c.post("/v1/audio/speech", json={"input": "cheerio", "voice": "bm_george", "speed": 1.2})
+        check("kokoro a British voice goes to the British pipeline at its speed",
+              pipes["b"].calls[-1] == ("cheerio", "/voices/bm_george.pt", 1.2), pipes["b"].calls[-1:])
+        check("kokoro lists its voices",
+              c.get("/v1/audio/voices").json()["voices"] == [{"id": "af_heart"}, {"id": "am_michael"},
+                                                            {"id": "bm_george"}])
+        before = len(pipes["a"].calls)
+        rs = c.post("/v1/audio/speech", json={
+            "input": "The Blazers lost to the Lakers last night. Okay. Anything else I can do?",
+            "response_format": "pcm", "stream": True})
+        check("kokoro stream 200 at 24 kHz",
+              rs.status_code == 200 and rs.headers.get("x-audio-sample-rate") == "24000",
+              (rs.status_code, dict(rs.headers)))
+        spoken = [t for t, _v, _s in pipes["a"].calls[before:]]
+        check("kokoro streams a sentence per call, a short one merged into its neighbour",
+              spoken == ["The Blazers lost to the Lakers last night.", "Okay. Anything else I can do?"],
+              spoken)
+        check("kokoro stream body is the pcm of every sentence", len(rs.content) == 2 * 12000 * 2,
+              len(rs.content))
+        check("kokoro stream refuses mp3",
+              c.post("/v1/audio/speech", json={"input": "hi", "response_format": "mp3",
+                                               "stream": True}).status_code == 400)
+        r2 = c.post("/v1/audio/speech?async=1", json={"input": "hello"})
+        check("kokoro async 202", r2.status_code == 202, (r2.status_code, r2.text[:120]))
+        if r2.status_code == 202:
+            doc = poll(c, r2.json()["task"]["id"])
+            check("kokoro task succeeded", doc["status"] == "succeeded", doc.get("status"))
+            contract(c, doc, "kokoro")
+            metered(c, r, doc, "kokoro", ("output",))
+        paths = mounted(c)
+        check("kokoro mounts no websocket (one forward pass per sentence)",
+              not any(m == "WS" for m, _p in paths), sorted(paths))
+        rb = c.post("/v1/audio/speech/batch",
+                    json={"items": [{"input": "one"}, {"input": "two", "voice": "af_heart"}]})
+        check("kokoro batch 200", rb.status_code == 200, (rb.status_code, rb.text[:160]))
+        if rb.status_code == 200:
+            items = rb.json()["items"]
+            check("kokoro batch answers one item per input",
+                  [i["index"] for i in items] == [0, 1] and all(i["audio"] for i in items),
+                  [(i["index"], len(i.get("audio") or "")) for i in items])
+            check("kokoro batch items override the shared voice",
+                  pipes["a"].calls[-1][1] == "/voices/af_heart.pt", pipes["a"].calls[-1:])
+
+
+def t_kokoro_not_ready():
+    from fastapi.testclient import TestClient
+    from wrapper.caps import kokoro
+
+    kokoro._state.update(ready=False, error="weights are missing", voices=[])
+    with TestClient(kokoro.build_app(["tts"])) as c:
+        for path, call in (("/v1/audio/speech",
+                            lambda: c.post("/v1/audio/speech", json={"input": "hi"})),
+                           ("/v1/audio/speech/batch",
+                            lambda: c.post("/v1/audio/speech/batch",
+                                           json={"items": [{"input": "hi"}]})),
+                           ("/v1/audio/voices", lambda: c.get("/v1/audio/voices"))):
+            r = call()
+            check("kokoro %s 503s while unloaded" % path, r.status_code == 503,
+                  (r.status_code, r.text[:120]))
+            check("kokoro %s says why" % path, "missing" in r.text, r.text[:120])
+
+
+def t_kokoro_voices():
+    import tempfile
+
+    from wrapper.caps import kokoro
+
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "voices"))
+        for name in ("am_michael.pt", "bf_emma.pt", "zf_xiaobei.pt", "jm_kumo.pt", "af_heart.pt",
+                     "notes.txt"):
+            open(os.path.join(root, "voices", name), "w").close()
+        got = kokoro.english_voices(root)
+    check("kokoro speaks only the English voice packs", got == ["af_heart", "am_michael", "bf_emma"],
+          got)
+
+
 class FakeELBackend:
     sample_rate = 24000
 
@@ -6092,6 +6226,9 @@ def main():
                            ("tts not ready", t_tts_not_ready, "qwen3tts"),
                            ("crispasr tts", t_crispasr, "crispasr"),
                            ("crispasr not ready", t_crispasr_not_ready, "crispasr"),
+                           ("kokoro tts", t_kokoro, "kokoro-xpu"),
+                           ("kokoro not ready", t_kokoro_not_ready, "kokoro-xpu"),
+                           ("kokoro voices", t_kokoro_voices, "kokoro-xpu"),
                            ("sound_fx", t_sound_fx, "dasheng"),
                            ("sound_fx not ready", t_sound_fx_not_ready, "dasheng"),
                            ("sound_fx engine args", t_sound_fx_engine_args, "dasheng"),
