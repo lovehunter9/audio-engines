@@ -8,4 +8,4 @@ if [[ -f .env ]]; then
   set +a
 fi
 
-exec uvicorn source_bridge:app --host "${HOST:-127.0.0.1}" --port "${PORT:-8000}"
+exec /opt/venvs/frontend/bin/python -m uvicorn source_bridge:app --host "${HOST:-127.0.0.1}" --port "${PORT:-8000}"
