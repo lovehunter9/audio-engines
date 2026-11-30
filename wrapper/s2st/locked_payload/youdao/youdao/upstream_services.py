@@ -28,7 +28,7 @@ async def upstream_services(options, out, state, save, common_env):
     for name in list(mt_env):
         if name.startswith('LLAMA_ARG_'):
             mt_env.pop(name)
-    asr_env = dict(env, PYTHONPATH=str(Path(__file__).parent) + ':' + str(ROOT / 'sources/Confucius4-R2T2'), PATH=str(asr_python.parent) + ':' + env['PATH'], S2ST_R2T2_GPU_MEMORY_UTILIZATION='0.225' if options.asr_allocation == 'bounded' else '0.2', VLLM_CACHE_ROOT=str(ROOT / 'cache/youdao-official-asr-v014'))
+    asr_env = dict(env, PYTHONPATH=str(Path(__file__).parent) + ':' + str(ROOT / 'sources/Confucius4-R2T2'), PATH=str(asr_python.parent) + ':' + env['PATH'], S2ST_R2T2_GPU_MEMORY_UTILIZATION='0.25' if options.asr_allocation == 'bounded' else '0.2', VLLM_CACHE_ROOT=str(ROOT / 'cache/youdao-official-asr-v014'))
     asr_env['S2ST_R6_GPU_QUEUE'] = str(out / 'gpu-stage-fifo')
     config = (ROOT / 'sources/Confucius4-T3PO/inference/config.py').read_text()
     controlled = set(re.findall('_(?:env|int|float|bool)\\("([A-Z0-9_]+)"', config))
