@@ -9,7 +9,7 @@
     "api/file_session.py": "3518d341ff20ca8c9ea312c357583e9aff2cb3218ef413664b79935ca40f8e36",
     "api/integrity.py": "8ff0a0317837198778b8cee3bb08b5b77de2c478a24d6f6678465cfd1b9c0b54",
     "api/layout.py": "dc482b870d138848ac632ff25cd78e2031c8292cbe7d76f388ddb9ef0c2ea752",
-    "api/lifecycle.py": "04322ba3f6cb4a37bd77db759d39cfa734dd04ebeebef3d465d75d9d2b3c7021",
+    "api/lifecycle.py": "039efcc911d8b81f417ae2b2d851320699331d2f8826806ac2440946547aa622",
     "api/live_session.py": "3eec663f8b150205a766f3fade71a8f204e5e2edf5a7bc67e38d4d8b1ab0bf02",
     "common/frozen_ming_sink.py": "b6c3304eb810a12e79dc97e77ae50e11da9337078410808fba3ff4d59925e2f1",
     "common/frozen_s2st/clause.py": "24e557b3c7012c85113ec8f797c97d27db1e5079498153eb158f7b7b6f68cdf7",
@@ -165,13 +165,14 @@
     "tencent/live_resource_observer.py": "a8a724ab1d7e7c9367bb52b776a2a2d085a4edddad627b4da86b8b2e0c59a024",
     "tencent/live_tencent_app.py": "5cfe97837641485f8b639c28dc93a205573ec9cfcf79e6eba401f5e071d60ec8",
     "tencent/locked_text_observer.py": "1048b8fc4ea40f1be6da71c41fc45fa18696f135dcf46135f6cd65ca12a5431f",
-    "tencent/ming_services.py": "e20ea95c721a03e530157d7448a88db4a042b4d45dba235727899f3240ad6181",
+    "tencent/ming_services.py": "d75a00a4a261f1a4468b2473a40b6e9d2fac60dbc1e5bb3a5bdd6ffdd229e5bb",
     "tencent/official_audio_features.py": "a62291644ffb2e5846f6020b6f3d6e06e8a0705e69b07bc32593ae40477446bd",
     "tencent/official_runtime_source_identity.py": "a9f8c3416843ff2a4d60475f92d069d314f63dd45c47010e203594ab0f60ea26",
     "tencent/runtime_cuda_libraries.py": "3a56b9e3357efa7d4cbef5de380bb7531d14ce7a3303d042e725457e58ae1a77",
     "tencent/tencent_original_cli_ming_flush.py": "16896c31bf9a3da47713ec70dd7057a753c579f72aaaa26191c39e9cd8e8655d",
     "tencent/tencent_revised_rpc.py": "3baaadafb16c5f4cf110f230ec86e798f2b111383afd40418dba7cd24fc3008c",
-    "tencent-reference.toml": "9ed0f440e69d4e1197bf78c2433b530a5278bace34e8c8ac82f0786782d1d566"
+    "tencent-reference.toml": "9ed0f440e69d4e1197bf78c2433b530a5278bace34e8c8ac82f0786782d1d566",
+    "tencent/gpu_handoff.py": "ee3e95bcd65173fe5acc86798e8a8595580c01c589cc0339666a2cd187c7a79f"
   },
   "sources": [
     {
@@ -992,7 +993,7 @@
     {
       "source": "src/engine/locked/tencent/ming_services.py",
       "target": "tencent/ming_services.py",
-      "sha256": "e20ea95c721a03e530157d7448a88db4a042b4d45dba235727899f3240ad6181"
+      "sha256": "d75a00a4a261f1a4468b2473a40b6e9d2fac60dbc1e5bb3a5bdd6ffdd229e5bb"
     },
     {
       "source": "src/quantized/profiles_20261126/tencent_kv12k/run_tencent_text_benchmark.py",
@@ -1050,14 +1051,19 @@
       "sha256": "dab8e3bcc8db0574bfdc0768d6b7c87881065ce1c16f11ccf3074a4d1c942dde"
     },
     {
-      "source": "src/engine/release_20261127/wrapper/s2st/locked_payload/tencent/api/lifecycle.py",
+      "source": "src/engine/locked/lifecycle.py",
       "target": "api/lifecycle.py",
-      "sha256": "04322ba3f6cb4a37bd77db759d39cfa734dd04ebeebef3d465d75d9d2b3c7021"
+      "sha256": "039efcc911d8b81f417ae2b2d851320699331d2f8826806ac2440946547aa622"
     },
     {
       "source": "src/engine/locked/integrity.py",
       "target": "api/integrity.py",
       "sha256": "8ff0a0317837198778b8cee3bb08b5b77de2c478a24d6f6678465cfd1b9c0b54"
+    },
+    {
+      "source": "src/engine/locked/tencent/gpu_handoff.py",
+      "target": "tencent/gpu_handoff.py",
+      "sha256": "ee3e95bcd65173fe5acc86798e8a8595580c01c589cc0339666a2cd187c7a79f"
     }
   ],
   "inference_sources_rewritten": false,
@@ -1072,5 +1078,10 @@
     "behavior_change": false,
     "unused_harnesses_removed": true,
     "comments": "Authored Python comments compacted with AST equality; official sources and license notices preserved"
+  },
+  "runtime_handoff": {
+    "source": "official vgpu_builder v0.1.7 934a1729",
+    "scope": "Tencent child processes only; no model, MING generation or platform changes",
+    "idle_release_ms": 50
   }
 }

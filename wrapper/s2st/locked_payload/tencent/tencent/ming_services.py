@@ -35,7 +35,8 @@ async def ming_services(options):
     command = [python, str(ROOT / 'scripts/ming_independent_fragment_worker.py'), '--model', str(ROOT / 'models/Ming'), '--cache', str(out / 'ming-cache'), '--port', '18091']
     (out / 'configuration.json').write_text(json.dumps({'MING_command': command, 'MING_profile': 'Same independent-fragment seed0, native ceiling1000, eager-flow as frozen baseline', 'Tencent_backend': 'conformant r4; original Q4_K_M, CUDA all layers and embeddings, unchanged16384 unified/q8KV'}, indent=2) + '\n')
     log = (out / 'ming-worker.log').open('w')
-    worker = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT)
+    from gpu_handoff import child_environment
+    worker = subprocess.Popen(command, env=child_environment(env), stdout=log, stderr=subprocess.STDOUT)
     pool = None
     application = None
     app_log = None

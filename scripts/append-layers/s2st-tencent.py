@@ -28,6 +28,6 @@ with tarfile.open(args.layer, 'a') as archive:
             item.type, item.mode, item.uid, item.gid = tarfile.SYMTYPE, 0o777, 1001, 1001
             item.linkname = '/home/olares/s2st-original-check-20261123/models/Tencent-VAD/' + folder
             archive.addfile(item)
-if family == 'youdao':
+if family in ('tencent', 'youdao'):
     subprocess.run([sys.executable, str(Path(__file__).parents[1] / 'append-youdao-gpu-client.py'),
                     '--platform', args.platform, '--layer', args.layer], check=True)
