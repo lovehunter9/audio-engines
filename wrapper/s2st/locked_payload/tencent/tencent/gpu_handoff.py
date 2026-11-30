@@ -1,4 +1,4 @@
-"""Select the pinned official handoff client for Tencent child processes only."""
+"""Select the pinned official handoff client for Tencent CUDA processes."""
 import hashlib
 import json
 from pathlib import Path
@@ -27,7 +27,8 @@ def child_environment(environment, client=CLIENT, preload_file=Path('/etc/ld.so.
     result['LD_PRELOAD'] = ':'.join([p for p in preload if p and p not in platform])
     if not preload_file.is_file():
         result['LD_PRELOAD'] = ':'.join([str(client), result['LD_PRELOAD']]).rstrip(':')
-    result['LD_AUDIT'] = ':'.join([str(auditor), *filter(None, result.get('LD_AUDIT', '').split(':'))])
+    others = [p for p in result.get('LD_AUDIT', '').split(':') if p and p != str(auditor)]
+    result['LD_AUDIT'] = ':'.join([str(auditor), *others])
     result.update(OLARES_TS_IDLE_MS='50', OLARES_TS_IDLE_RELEASE_MS='50',
                   OLARES_TS_SYNC_ON_RELEASE='1', OLARES_TS_PREFETCH='0')
     return result

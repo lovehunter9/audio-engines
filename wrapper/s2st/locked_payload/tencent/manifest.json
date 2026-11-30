@@ -172,7 +172,7 @@
     "tencent/tencent_original_cli_ming_flush.py": "16896c31bf9a3da47713ec70dd7057a753c579f72aaaa26191c39e9cd8e8655d",
     "tencent/tencent_revised_rpc.py": "3baaadafb16c5f4cf110f230ec86e798f2b111383afd40418dba7cd24fc3008c",
     "tencent-reference.toml": "9ed0f440e69d4e1197bf78c2433b530a5278bace34e8c8ac82f0786782d1d566",
-    "tencent/gpu_handoff.py": "ee3e95bcd65173fe5acc86798e8a8595580c01c589cc0339666a2cd187c7a79f"
+    "tencent/gpu_handoff.py": "8622158f4d24eb50d7c120021ec57a6bbe068efcff22e4a760a88a591d844431"
   },
   "sources": [
     {
@@ -1063,7 +1063,7 @@
     {
       "source": "src/engine/locked/tencent/gpu_handoff.py",
       "target": "tencent/gpu_handoff.py",
-      "sha256": "ee3e95bcd65173fe5acc86798e8a8595580c01c589cc0339666a2cd187c7a79f"
+      "sha256": "8622158f4d24eb50d7c120021ec57a6bbe068efcff22e4a760a88a591d844431"
     }
   ],
   "inference_sources_rewritten": false,
@@ -1080,8 +1080,7 @@
     "comments": "Authored Python comments compacted with AST equality; official sources and license notices preserved"
   },
   "runtime_handoff": {
-    "source": "official vgpu_builder v0.1.7 934a1729",
-    "scope": "Tencent child processes only; no model, MING generation or platform changes",
+    "scope": "API parent and CUDA children only; no model or platform changes",
     "idle_release_ms": 50
   }
 }

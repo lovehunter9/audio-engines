@@ -177,7 +177,7 @@
     "youdao/tencent_revised_rpc.py": "54d04a09c997efa931e1f1d7b9eab85362c4e95bac4e20e8c738b7ed45e8bcfe",
     "youdao/upstream_services.py": "c1fec3d95523e5f59821ef40931ad1b3e962f92593d63e847d50854fcebabb68",
     "youdao/youdao_official_webfile_host_client.py": "d149cbe9e32d234b9f1834dad2d0d874506ffc201f44df25d420229571979f3a",
-    "youdao/youdao_gpu_client.py": "7111f65733c1685c445fccb7a8a409c587d7ffa4b0fe909e71fc30577b28ac69"
+    "youdao/youdao_gpu_client.py": "a8c57bd25581c33f986cf9b3d6dd2f70175b2922b6297e3825fcfae6a12a406a"
   },
   "sources": [
     {
@@ -1048,7 +1048,7 @@
     {
       "source": "src/engine/youdao_gpu_client.py",
       "target": "youdao/youdao_gpu_client.py",
-      "sha256": "7111f65733c1685c445fccb7a8a409c587d7ffa4b0fe909e71fc30577b28ac69"
+      "sha256": "a8c57bd25581c33f986cf9b3d6dd2f70175b2922b6297e3825fcfae6a12a406a"
     },
     {
       "source": "src/engine/locked/youdao/ming_services.py",
@@ -1075,5 +1075,9 @@
     "behavior_change": false,
     "unused_harnesses_removed": true,
     "comments": "Authored Python comments compacted with AST equality; official sources and license notices preserved"
+  },
+  "runtime_handoff": {
+    "scope": "API parent and CUDA children only; no model or platform changes",
+    "idle_release_ms": 50
   }
 }
