@@ -55,7 +55,6 @@ class LiveSession(FileSession):
         fifo = None
         started = time.monotonic()
         epoch = None
-        fed = 0
         text = ''
         last_text = None
         terminal = None
@@ -101,8 +100,8 @@ class LiveSession(FileSession):
                             source.seek(0, 2)
                             source.write(samples.astype('<f4').tobytes())
                             source.flush()
-                            if self.family == 'youdao':
-                                sink.feed_source(samples)
+                            sink.feed_source(samples)
+                            await sink.speech.flush_pending()
                             self.source_samples += len(samples)
                             await socket.send(samples.astype('<f4').tobytes() if self.family == 'tencent' else pcm)
                         if not self.source_samples:
@@ -110,7 +109,7 @@ class LiveSession(FileSession):
                         await socket.send(json.dumps({'eof': True} if self.family == 'tencent' else {'type': 'end'}))
 
                     async def receive():
-                        nonlocal terminal, fed, text, last_text
+                        nonlocal terminal, text, last_text
                         parts = []
                         while True:
                             event = json.loads(await (fifo.recv() if fifo else socket.recv()))
@@ -121,10 +120,6 @@ class LiveSession(FileSession):
                                 raise RuntimeError(str(event))
                             delta = ''
                             if self.family == 'tencent' and kind in ('chunk', 'flush'):
-                                end = min(self.source_samples, round(event['end_ms'] * 16))
-                                source.seek(fed * 4)
-                                sink.feed_source(np.frombuffer(source.read((end - fed) * 4), '<f4'))
-                                fed = end
                                 delta = event.get('text', '')
                                 text += delta
                             elif self.family == 'youdao' and kind == 'translation':
@@ -146,9 +141,6 @@ class LiveSession(FileSession):
                     if self.family == 'tencent':
                         if terminal.get('full_text') != text or terminal.get('input_audio', {}).get('output_samples') != self.source_samples:
                             raise RuntimeError('Original final text/source acknowledgement differs')
-                        if fed < self.source_samples:
-                            source.seek(fed * 4)
-                            sink.feed_source(np.frombuffer(source.read(), '<f4'))
                     duration = self.source_samples / 16000
                     speech = await sink.finish(duration)
                     result = {'execution_completed': True, 'source_samples': self.source_samples, 'source_seconds': duration,

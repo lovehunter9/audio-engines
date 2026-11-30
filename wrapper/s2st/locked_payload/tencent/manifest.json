@@ -10,7 +10,7 @@
     "api/integrity.py": "8ff0a0317837198778b8cee3bb08b5b77de2c478a24d6f6678465cfd1b9c0b54",
     "api/layout.py": "dc482b870d138848ac632ff25cd78e2031c8292cbe7d76f388ddb9ef0c2ea752",
     "api/lifecycle.py": "6b1be66e5a57c496c533adb04e571f6256917b142fc71b7c42d979b13136f064",
-    "api/live_session.py": "3eec663f8b150205a766f3fade71a8f204e5e2edf5a7bc67e38d4d8b1ab0bf02",
+    "api/live_session.py": "b9b6b9afd4ba91ef30271a3051758575db9cde578bed5e829c540c2640337691",
     "common/frozen_ming_sink.py": "b6c3304eb810a12e79dc97e77ae50e11da9337078410808fba3ff4d59925e2f1",
     "common/frozen_s2st/clause.py": "24e557b3c7012c85113ec8f797c97d27db1e5079498153eb158f7b7b6f68cdf7",
     "common/frozen_s2st/delivery.py": "10867d8866664172ff96c4e1f111124eca2f734ac1d1a71ca4268b5d8b7ec12b",
@@ -1028,7 +1028,7 @@
     {
       "source": "src/engine/locked/tencent/live_session.py",
       "target": "api/live_session.py",
-      "sha256": "3eec663f8b150205a766f3fade71a8f204e5e2edf5a7bc67e38d4d8b1ab0bf02"
+      "sha256": "b9b6b9afd4ba91ef30271a3051758575db9cde578bed5e829c540c2640337691"
     },
     {
       "source": "src/engine/release_20261127/wrapper/s2st/locked_payload/tencent/api/layout.py",
