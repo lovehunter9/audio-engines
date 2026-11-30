@@ -50,6 +50,33 @@ async def prime_native(translation, settings, pool, output):
     }, indent=2) + '\n')
 
 
+def install_initial_policy(app, settings):
+    if settings.st_wait_chunks != 4:
+        raise ValueError('Initial-only policy requires the locked fallback of four')
+    original_settings, original_session = app.session_settings, app.VLLMSession
+
+    def request_settings(settings, use_vad, response_mode=None, model_type=None, *, transport=None):
+        selected = original_settings(settings, use_vad, response_mode, model_type, transport=transport)
+        return dataclasses.replace(selected, st_wait_chunks=2) if transport == 'ws' else selected
+
+    class InitialSession(original_session):
+        def __init__(self, model, selected, mode, direction, http=None):
+            self.initial_pending = selected.st_wait_chunks == 2 and direction == 'en-zh'
+            if selected.st_wait_chunks == 2 and not self.initial_pending:
+                selected = dataclasses.replace(selected, st_wait_chunks=4)
+            super().__init__(model, selected, mode, direction, http)
+
+        async def step(self, samples, valid, *, final=False):
+            event = await super().step(samples, valid, final=final)
+            if self.initial_pending and event.get('action') == 'EMIT' and event.get('text', '').strip():
+                self.settings = dataclasses.replace(self.settings, st_wait_chunks=4)
+                self.api.settings = self.settings
+                self.initial_pending = False
+            return event
+
+    app.session_settings, app.VLLMSession = request_settings, InitialSession
+
+
 async def serve(options):
     from simulinfer.config import load
     from simulinfer import app, translation
@@ -118,14 +145,16 @@ async def serve(options):
     except BaseException:
         await pool.close()
         raise
+    install_initial_policy(app, settings)
     receipt = {
         'model_transport': 'Native GGUF calls; not the unsupported upstream llama-server',
         'original_translation_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
         'original_app_sha256': hashlib.sha256(Path(app.__file__).read_bytes()).hexdigest(),
         'settings': dataclasses.asdict(settings), 'special_tokens': specials,
-        'unchanged': ['official app/session-settings', 'VAD configuration/CPU placement',
-                      'source/frame schedule', 'WAIT/ST/EOF', 'prompt render and history',
+        'unchanged': ['VAD configuration/CPU placement',
+                      'source/frame schedule and 1600ms boundaries', 'HTTP and Chinese policy', 'EOF', 'prompt render and history',
                       'native greedy and no-repeat3 policy', 'external frozen MING'],
+        'initial_ws_en_zh': 'ST fallback two until first nonempty EMIT; immediately restore four; no reset reactivation',
         'compatibility': ['Replace ChatAPI model transport only',
                           'Original model discovery uses local metadata transport because native GGUF has no HTTP /models',
                           'Reuse native GGUF text/audio encoder and weights',
