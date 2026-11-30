@@ -10,6 +10,7 @@ import copy
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 
 EOT='<｜hy_EOT｜>'
@@ -132,15 +133,17 @@ class NativePool:
                 'stream_and_ST_requests_use_same_direction_policy':True},indent=2)+'\n')
 
     async def request(self, value):
+        queued_at = time.monotonic()
         async with self.lock:
+            started_at = time.monotonic()
             self.sequence+=1
-            self.events.write(json.dumps({'request':self.sequence,'value':value},ensure_ascii=False)+'\n')
+            self.events.write(json.dumps({'request':self.sequence,'value':value,'request_monotonic_seconds':started_at},ensure_ascii=False)+'\n')
             self.process.stdin.write((json.dumps(value,ensure_ascii=False)+'\n').encode())
             await self.process.stdin.drain()
             raw=await asyncio.wait_for(asyncio.to_thread(self.reader.readline),180)
             if not raw:raise RuntimeError('Native backend closed during request')
             result=json.loads(raw)
-            self.events.write(json.dumps({'response':self.sequence,'value':result},ensure_ascii=False)+'\n')
+            self.events.write(json.dumps({'response':self.sequence,'value':result,'queue_wait_seconds':started_at-queued_at,'elapsed_seconds':time.monotonic()-started_at},ensure_ascii=False)+'\n')
             if 'error' in result:raise RuntimeError(result['error'])
             return result
 
@@ -226,6 +229,7 @@ class NativeAPI:
 
     async def generate(self,messages,*,prefix=None,max_tokens=None,target_only=False,
                        repetition_penalty=None,source_phase=False,st=False,budget=None):
+        prepare_started = time.monotonic()
         from simulinfer.budget import render,ContextBudgetError
         from simulinfer.translation import Reply,split_reply
         if source_phase or prefix is not None:
@@ -269,6 +273,7 @@ class NativeAPI:
         value['audio_paths']=self.audio_paths(selected)
         if value['prompt'].count(MEDIA)!=len(value['audio_paths']):
             raise RuntimeError('Exact official audio markers differ from native media population')
+        self.pool.events.write(json.dumps({'generate_prepared':value['sequence'],'prepare_seconds':time.monotonic()-prepare_started})+'\n')
         result=await self.pool.request(value)
         if budget and budget.prompt_tokens!=result['prompt_tokens']:
             raise RuntimeError('Official prompt/audio token count differs from native backend')
