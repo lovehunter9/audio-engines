@@ -191,6 +191,22 @@ app = Sanic("onetime_asr_stream_server")
 app.config.WEBSOCKET_PING_INTERVAL = None
 app.config.WEBSOCKET_PING_TIMEOUT = None
 WorkerManager.THRESHOLD = 300
+_asr_sleeping = False
+
+
+def set_asr_sleeping(sleeping):
+    global _asr_sleeping
+    if sleeping == _asr_sleeping:
+        return
+    from r6_gpu_queue import stage
+    started = time.monotonic()
+    with stage('r2t2'):
+        if sleeping:
+            asr_model.model.sleep(level=1)
+        else:
+            asr_model.model.wake_up()
+    _asr_sleeping = sleeping
+    logger.info('ASR official sleep=%s elapsed=%.3fs', sleeping, time.monotonic() - started)
 
 # --- Global constants and argument parsing ---
 YOUDAO_ONETIME_ASR_EOS_STRING = "YOUDAO_ONETIME_ASR_STREAM_EOS"
@@ -290,6 +306,7 @@ async def initialize_models(app):
         max_num_seqs=1,
         max_num_batched_tokens=512,
         max_model_len=8192,
+        enable_sleep_mode=True,
     )
 
     from r6_asr_admission import protect_models
@@ -317,6 +334,7 @@ async def initialize_models(app):
             asr_model.streaming_transcribe(_dummy, _warmup_state, _warmup_max_new_tokens)
         asr_model.finish_streaming_transcribe(_warmup_state, _warmup_max_new_tokens)
     logger.info("✅ ASR model warmup complete")
+    set_asr_sleeping(True)
 
     logger.info(f"Worker (pid: {os.getpid()}) model initialization complete.")
 
@@ -512,6 +530,7 @@ async def asr_stream_api_v0(request: Request, ws: Websocket):
 
             active_connections += 1
             counted = True
+            set_asr_sleeping(False)
             await ws.send(json.dumps({"status": "connected", "requestId": f"{requestId}", "msg": "", "active_connections": active_connections}))
             _logger.info(f"requestId={requestId}: connected, active_connections={active_connections}")
             _logger.info(f"requestId={requestId}: connected, language={language}, use_vad={use_vad}, nmt_fast={nmt_fast}")
@@ -845,6 +864,8 @@ async def asr_stream_api_v0(request: Request, ws: Websocket):
             pass
         if counted:
             active_connections -= 1
+            if active_connections == 0:
+                set_asr_sleeping(True)
         logger.info(f"requestId={requestId}: connection closed, active_connections={active_connections}")
         # Clean up the per-request log handler
         if _req_handler is not None:
@@ -967,6 +988,7 @@ async def asr_stream_api_v1(request: Request, ws: Websocket):
 
             active_connections += 1
             counted = True
+            set_asr_sleeping(False)
             await ws.send(json.dumps({"status": "connected", "requestId": f"{requestId}", "msg": "", "active_connections": active_connections}))
             _logger.info(f"requestId={requestId}: connected, active_connections={active_connections}")
             _logger.info(f"requestId={requestId}: connected, language={language}, use_vad={use_vad}, nmt_fast={nmt_fast}")
@@ -1249,6 +1271,8 @@ async def asr_stream_api_v1(request: Request, ws: Websocket):
             pass
         if counted:
             active_connections -= 1
+            if active_connections == 0:
+                set_asr_sleeping(True)
         logger.info(f"requestId={requestId}: connection closed, active_connections={active_connections}")
         # Clean up the per-request log handler
         if _req_handler is not None:
