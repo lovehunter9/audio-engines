@@ -10,7 +10,7 @@
     "api/integrity.py": "8ff0a0317837198778b8cee3bb08b5b77de2c478a24d6f6678465cfd1b9c0b54",
     "api/layout.py": "fccd418ec08f1c60806009b655af13eed519f6aa2f94c3cdaff58a532572f159",
     "api/lifecycle.py": "04322ba3f6cb4a37bd77db759d39cfa734dd04ebeebef3d465d75d9d2b3c7021",
-    "api/live_session.py": "e5d78736a3bec21db6bf08dbfc8673a987098341369f4ced6dc05f01523f28b1",
+    "api/live_session.py": "783618361c010186e7f963f085bcbf47a15c2d8573415d2d0e0e3410e926f622",
     "common/frozen_ming_sink.py": "b6c3304eb810a12e79dc97e77ae50e11da9337078410808fba3ff4d59925e2f1",
     "common/frozen_s2st/clause.py": "24e557b3c7012c85113ec8f797c97d27db1e5079498153eb158f7b7b6f68cdf7",
     "common/frozen_s2st/delivery.py": "10867d8866664172ff96c4e1f111124eca2f734ac1d1a71ca4268b5d8b7ec12b",
@@ -1010,7 +1010,7 @@
     {
       "source": "src/engine/locked/youdao/live_session.py",
       "target": "api/live_session.py",
-      "sha256": "e5d78736a3bec21db6bf08dbfc8673a987098341369f4ced6dc05f01523f28b1"
+      "sha256": "783618361c010186e7f963f085bcbf47a15c2d8573415d2d0e0e3410e926f622"
     },
     {
       "source": "src/engine/release_20261127/wrapper/s2st/locked_payload/youdao/api/layout.py",
