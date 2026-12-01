@@ -123,7 +123,10 @@ def _sync(torch, device):
 
 
 def _phonemes(pipeline, text):
-    _graphemes, tokens = pipeline.g2p(text)
+    # misaki's English G2P returns (graphemes, tokens); the Mandarin one returns (phonemes, None).
+    first, tokens = pipeline.g2p(text)
+    if tokens is None:
+        return first
     return "".join(t.phonemes + (" " if t.whitespace else "")
                    for t in tokens if t.phonemes).strip()
 

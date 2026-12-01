@@ -4502,6 +4502,12 @@ class FakeKokoroPipeline:
         if speakable:
             yield types.SimpleNamespace(audio=FakeKokoroAudio(12000))
 
+    def g2p(self, text):
+        if self.lang == "z":
+            return "ni2 hao3", None
+        return text, [types.SimpleNamespace(phonemes="hɛlˈO", whitespace=True),
+                      types.SimpleNamespace(phonemes="wˈɜɹld", whitespace=False)]
+
 
 def install_kokoro():
     import contextlib
@@ -4542,6 +4548,9 @@ def t_kokoro():
         check("kokoro lists its voices",
               [v["id"] for v in c.get("/v1/audio/voices").json()["voices"]]
               == ["af_maple", "af_sol", "bf_vale", "zf_001", "zm_010"])
+        check("kokoro warm-up phonemes come from the English tokens and the Mandarin string alike",
+              (cap._phonemes(pipes["a"], "hello world"), cap._phonemes(pipes["z"], "你好"))
+              == ("hɛlˈO wˈɜɹld", "ni2 hao3"))
         before = len(pipes["a"].calls)
         rs = c.post("/v1/audio/speech", json={
             "input": "The Blazers lost to the Lakers last night. Okay. Anything else I can do?",
