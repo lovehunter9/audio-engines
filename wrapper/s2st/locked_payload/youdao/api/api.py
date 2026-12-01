@@ -29,6 +29,21 @@ def empty_live_stop(family, session, error):
                  or isinstance(error, ValueError) and str(error) == 'No source audio was received'))
 
 
+class SourceGatedPrepare:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] == 'http' and scope.get('method') == 'GET' and scope.get('path') == '/v1/models':
+            async def annotated(message):
+                if message['type'] == 'http.response.start' and message['status'] == 200:
+                    message = dict(message, headers=[*message.get('headers', []), (b'x-s2st-source-gated-prepare', b'1')])
+                await send(message)
+            await self.app(scope, receive, annotated)
+        else:
+            await self.app(scope, receive, send)
+
+
 def resolve_direction(direction=None, source_lang=None, target_lang=None):
     if direction:
         if direction not in ('zh2en', 'en2zh'):
@@ -104,6 +119,8 @@ def build_app(family, args, supports):
                 state['ready'] = False
 
     app = FastAPI(lifespan=lifespan)
+    if family == 'youdao':
+        app.add_middleware(SourceGatedPrepare)
     app.state.locked_status = state
 
     def is_ready():
