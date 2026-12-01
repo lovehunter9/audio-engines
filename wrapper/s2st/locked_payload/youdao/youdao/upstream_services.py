@@ -36,7 +36,6 @@ async def upstream_services(options, out, state, save, common_env):
     app_env.update(PYTHONPATH=str(Path(__file__).parent) + ':' + str(ROOT / 'sources/Confucius4-T3PO'), PATH=str(python.parent) + ':' + env['PATH'], VLLM_BASE_URL='http://127.0.0.1:25324/v1', VLLM_MODEL='Confucius4-T3PO', TRANSLATION_BACKEND='auto', LATENCY_MODE='native', ASR_RECV_TIMEOUT_SECONDS='900.0', ASR_WS_URL='ws://127.0.0.1:25321/asr_stream_api_v1', ASR_SECRET_KEY='test0102', HOST='127.0.0.1', PORT='25322', MAX_ACTIVE_SESSIONS='1', HISTORY_WINDOW='128')
     generation = json.loads((ROOT / 'models/t3po-bf16/generation_config.json').read_text())
     commands = {'mt': [str(native / 'llama-server'), '-m', str(ROOT / 'models/quantized/Confucius4-T3PO-Q5_K_M.gguf'), '--alias', 'Confucius4-T3PO', '--host', '127.0.0.1', '--port', '25320', '-c', str(options.t3po_context), '-ngl', '999', '-np', '1', '-t', '12', '-fa', 'on', '--no-context-shift', '--repeat-penalty', str(generation['repetition_penalty']), '--repeat-last-n', '32768', '--temp', str(generation['temperature']), '--top-k', str(generation['top_k']), '--top-p', str(generation['top_p']), '--min-p', '0', '--override-tensor', 'token_embd.weight=CUDA0'], 'asr': [str(asr_python), str(ROOT / 'scripts/r2t2-resource-budget/ws_server.py'), '--asr_model_path', str(ROOT / 'models/r2t2-bf16'), '--vad_model_path', str(ROOT / 'models/FireRedVAD/Stream-VAD'), '--ip', '127.0.0.1', '--port', '25321'], 'admission': [str(python), str(Path(__file__).parent / 'r6_stage_proxy.py'), '--role', 't3po', '--port', '25324', '--upstream', 'http://127.0.0.1:25320', '--queue', str(out / 'gpu-stage-fifo')], 'app': ['/bin/bash', str(Path(__file__).parent / 'start_bridge.sh')]}
-    commands['mt'] += ['--sleep-idle-seconds', '10']
     if options.asr_allocation == 'single':
         commands['asr'][1] = str(Path(__file__).parent / 'r2t2_ws_allocation.py')
     if options.asr_allocation == 'bounded':
@@ -47,7 +46,7 @@ async def upstream_services(options, out, state, save, common_env):
     from youdao_gpu_client import frontend_environment
     mt_env = frontend_environment(mt_env)
     asr_env = frontend_environment(asr_env)
-    (out / 'youdao-configuration.json').write_text(json.dumps({'commands': commands, 'app_selected_environment': {key: app_env[key] for key in ['ASR_RECV_TIMEOUT_SECONDS', 'LATENCY_MODE', 'MAX_ACTIVE_SESSIONS', 'TRANSLATION_BACKEND', 'VLLM_MODEL']}, 'profile_name': '完锁适配版' if options.asr_allocation == 'bounded' else '完锁版', 'native_KV_precision': options.kv, 'native_context_tokens': options.t3po_context, 'context_shift': False, 'ASR_GPU_cache_fraction': float(asr_env['S2ST_R2T2_GPU_MEMORY_UTILIZATION']), 'ASR_session_idle_sleep_level': 1, 'MT_idle_sleep_seconds': 10, 'ASR_original_context_preserved': options.asr_allocation != 'bounded', 'ASR_original_generation_preserved': True, 'ASR_allocation': options.asr_allocation, 'ASR_allocation_changes': {'max_num_seqs': 1, 'max_num_batched_tokens': 512, **({'max_model_len': 8192} if options.asr_allocation == 'bounded' else {})} if options.asr_allocation in ['single', 'bounded'] else {}, 'MING_source_weights_parameters_unchanged': True, 'source_and_inference_policy_changes': []}, indent=2) + '\n')
+    (out / 'youdao-configuration.json').write_text(json.dumps({'commands': commands, 'app_selected_environment': {key: app_env[key] for key in ['ASR_RECV_TIMEOUT_SECONDS', 'LATENCY_MODE', 'MAX_ACTIVE_SESSIONS', 'TRANSLATION_BACKEND', 'VLLM_MODEL']}, 'profile_name': '完锁适配版' if options.asr_allocation == 'bounded' else '完锁版', 'native_KV_precision': options.kv, 'native_context_tokens': options.t3po_context, 'context_shift': False, 'ASR_GPU_cache_fraction': float(asr_env['S2ST_R2T2_GPU_MEMORY_UTILIZATION']), 'ASR_session_idle_sleep_level': 1, 'MT_idle_sleep_seconds': -1, 'ASR_original_context_preserved': options.asr_allocation != 'bounded', 'ASR_original_generation_preserved': True, 'ASR_allocation': options.asr_allocation, 'ASR_allocation_changes': {'max_num_seqs': 1, 'max_num_batched_tokens': 512, **({'max_model_len': 8192} if options.asr_allocation == 'bounded' else {})} if options.asr_allocation in ['single', 'bounded'] else {}, 'MING_source_weights_parameters_unchanged': True, 'source_and_inference_policy_changes': []}, indent=2) + '\n')
     processes = {}
     logs = {}
     snapshots = []
@@ -97,7 +96,7 @@ async def upstream_services(options, out, state, save, common_env):
             processes[name] = subprocess.Popen(commands[name], env=environment, cwd=out, stdout=logs[name], stderr=subprocess.STDOUT)
             await ready(name, port, path)
             snapshot(name + '_ready')
-        state.update(state='Youdao_ready_ASR_session_sleep_and_MT_idle_release_enabled', resources=snapshots, results=[])
+        state.update(state='Youdao_ready_ASR_session_sleep_MT_resident', resources=snapshots, results=[])
         save()
         yield dict(state=state, commands=commands, processes=processes, app_env=app_env)
     finally:
