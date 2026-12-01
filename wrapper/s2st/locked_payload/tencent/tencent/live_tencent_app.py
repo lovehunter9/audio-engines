@@ -51,19 +51,20 @@ def install_initial_policy(app, settings):
     if (settings.st_wait_chunks, settings.chunk_ms, settings.first_chunk_ms) != (4, 1600, 1600):
         raise ValueError('Initial-only policy requires the locked four/1600ms baseline')
     original_settings, original_session = app.session_settings, app.VLLMSession
+    initial_wait_chunks = 1
 
     def request_settings(settings, use_vad, response_mode=None, model_type=None, *, transport=None):
         selected = original_settings(settings, use_vad, response_mode, model_type, transport=transport)
-        return dataclasses.replace(selected, st_wait_chunks=2) if transport == 'ws' else selected
+        return dataclasses.replace(selected, st_wait_chunks=initial_wait_chunks) if transport == 'ws' else selected
 
     class InitialSession(original_session):
         def __init__(self, model, selected, mode, direction, http=None):
-            self.initial_pending = selected.st_wait_chunks == 2 and direction == 'en-zh'
+            self.initial_pending = selected.st_wait_chunks == initial_wait_chunks and direction == 'en-zh'
             self.initial_text = ''
             self.align_pending = False
             if self.initial_pending:
                 selected = dataclasses.replace(selected, chunk_ms=800)
-            if selected.st_wait_chunks == 2 and not self.initial_pending:
+            if selected.st_wait_chunks == initial_wait_chunks and not self.initial_pending:
                 selected = dataclasses.replace(selected, st_wait_chunks=4)
             super().__init__(model, selected, mode, direction, http)
 
@@ -167,7 +168,7 @@ async def serve(options):
         'unchanged': ['VAD configuration/CPU placement',
                       'source samples and later 1600ms boundaries', 'HTTP and Chinese policy', 'EOF', 'prompt render and history',
                       'native greedy and no-repeat3 policy', 'external frozen MING'],
-        'initial_ws_en_zh': 'Official first1600ms, then800ms/fallback2 until four units or8s; align to1600ms grid and restore4',
+        'initial_ws_en_zh': 'Official first1600ms, then800ms/fallback1 until four units or8s; align to1600ms grid and restore4',
         'compatibility': ['Replace ChatAPI model transport only',
                           'Original model discovery uses local metadata transport because native GGUF has no HTTP /models',
                           'Reuse native GGUF text/audio encoder and weights',
