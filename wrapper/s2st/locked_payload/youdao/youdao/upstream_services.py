@@ -51,6 +51,7 @@ async def upstream_services(options, out, state, save, common_env):
     processes = {}
     logs = {}
     snapshots = []
+    model_cache = None
 
     def snapshot(stage):
         import pynvml
@@ -90,6 +91,12 @@ async def upstream_services(options, out, state, save, common_env):
     observer = ResourceObserver(out / 'resource-summary.json')
     observing = asyncio.create_task(observer.run())
     try:
+        from model_ram_cache import ModelRAMCache
+        model_cache = ModelRAMCache(commands['mt'][2])
+        commands['mt'][2] = model_cache.path
+        configuration = json.loads((out / 'youdao-configuration.json').read_text())
+        configuration.update(commands=commands, MT_RAM_cache=model_cache.receipt)
+        (out / 'youdao-configuration.json').write_text(json.dumps(configuration, indent=2) + '\n')
         for name, environment, port, path in [('mt', mt_env, 25320, '/health'), ('admission', env, 25324, '/health'), ('asr', asr_env, 25321, None), ('app', app_env, 25322, '/api/v1/health')]:
             state.update(state='starting_youdao_' + name)
             save()
@@ -118,3 +125,5 @@ async def upstream_services(options, out, state, save, common_env):
                 process.wait(timeout=5)
         for log in logs.values():
             log.close()
+        if model_cache is not None:
+            model_cache.close()
