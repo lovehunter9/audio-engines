@@ -275,6 +275,20 @@ def build_app(family, args, supports):
                         ending.cancel()
                         await asyncio.gather(ending, return_exceptions=True)
 
+        async def enqueue_input(operation):
+            enqueue = asyncio.create_task(operation)
+            try:
+                done, _ = await asyncio.wait([enqueue, worker], return_when=asyncio.FIRST_COMPLETED)
+                if worker in done:
+                    await worker
+                    return False
+                await enqueue
+                return True
+            finally:
+                with CancelScope(shield=True):
+                    enqueue.cancel()
+                    await asyncio.gather(enqueue, return_exceptions=True)
+
         try:
             available()
             init = await asyncio.wait_for(socket.receive_json(), 30)
@@ -295,9 +309,11 @@ def build_app(family, args, supports):
                 if packet['type'] == 'websocket.disconnect':
                     raise WebSocketDisconnect()
                 if packet.get('bytes') is not None:
-                    await session.feed(packet['bytes'])
+                    if not await enqueue_input(session.feed(packet['bytes'])):
+                        break
                 elif json.loads(packet.get('text') or '{}') == {'type': 'end'}:
-                    await session.end()
+                    if not await enqueue_input(session.end()):
+                        break
                     await worker
                     break
                 else:
