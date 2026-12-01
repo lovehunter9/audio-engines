@@ -62,7 +62,7 @@ def install_initial_policy(app, settings):
             self.initial_text = ''
             self.align_pending = False
             if self.initial_pending:
-                selected = dataclasses.replace(selected, chunk_ms=800, first_chunk_ms=800)
+                selected = dataclasses.replace(selected, chunk_ms=800)
             if selected.st_wait_chunks == 2 and not self.initial_pending:
                 selected = dataclasses.replace(selected, st_wait_chunks=4)
             super().__init__(model, selected, mode, direction, http)
@@ -167,7 +167,7 @@ async def serve(options):
         'unchanged': ['VAD configuration/CPU placement',
                       'source samples and later 1600ms boundaries', 'HTTP and Chinese policy', 'EOF', 'prompt render and history',
                       'native greedy and no-repeat3 policy', 'external frozen MING'],
-        'initial_ws_en_zh': '800ms/fallback2 until four units or8s; align to1600ms grid and restore4; no reset reactivation',
+        'initial_ws_en_zh': 'Official first1600ms, then800ms/fallback2 until four units or8s; align to1600ms grid and restore4',
         'compatibility': ['Replace ChatAPI model transport only',
                           'Original model discovery uses local metadata transport because native GGUF has no HTTP /models',
                           'Reuse native GGUF text/audio encoder and weights',
