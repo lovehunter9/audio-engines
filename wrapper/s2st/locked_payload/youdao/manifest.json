@@ -10,7 +10,7 @@
     "api/integrity.py": "8ff0a0317837198778b8cee3bb08b5b77de2c478a24d6f6678465cfd1b9c0b54",
     "api/layout.py": "fccd418ec08f1c60806009b655af13eed519f6aa2f94c3cdaff58a532572f159",
     "api/lifecycle.py": "04322ba3f6cb4a37bd77db759d39cfa734dd04ebeebef3d465d75d9d2b3c7021",
-    "api/live_session.py": "fd3c70bb57b29124500063bde0315ca86a4ff3f8d6b8370b50caee02f014d67f",
+    "api/live_session.py": "a67f551c38b59457e61b503fe1f34c5d8c96296a32a40e9aebc5c5090d863dda",
     "common/frozen_ming_sink.py": "b6c3304eb810a12e79dc97e77ae50e11da9337078410808fba3ff4d59925e2f1",
     "common/frozen_s2st/clause.py": "24e557b3c7012c85113ec8f797c97d27db1e5079498153eb158f7b7b6f68cdf7",
     "common/frozen_s2st/delivery.py": "10867d8866664172ff96c4e1f111124eca2f734ac1d1a71ca4268b5d8b7ec12b",
@@ -1010,7 +1010,7 @@
     {
       "source": "src/engine/locked/youdao/live_session.py",
       "target": "api/live_session.py",
-      "sha256": "fd3c70bb57b29124500063bde0315ca86a4ff3f8d6b8370b50caee02f014d67f"
+      "sha256": "a67f551c38b59457e61b503fe1f34c5d8c96296a32a40e9aebc5c5090d863dda"
     },
     {
       "source": "src/engine/release_20261127/wrapper/s2st/locked_payload/youdao/api/layout.py",
@@ -1092,11 +1092,12 @@
     "scope": "API parent and CUDA children",
     "idle_release_ms": 50,
     "safe_prevoice_wake31": {
-      "scope": "Existing guarded GET/slots overlaps CPU voice detection; private ASR and frozen MING wait for valid PCM",
+      "scope": "Existing private ASR/MT init and guarded GET/slots overlap voice detection; no PCM/source epoch/generation before valid source; all inference unchanged",
       "empty_stop": "Only Youdao live pre-input cancel/NoSource is a benign client failure; other faults unchanged",
       "fixed": "All weights/backends/samplers/ASRwindows/nativeidle10/R7/MING/Tencent unchanged",
       "source": "configs/overnight-20261126.json#tencent_RTF1_20261130.Youdao_safe_prewake31_trial"
     },
-    "source_gated_prepare_capability": "GET /v1/models 200: x-s2st-source-gated-prepare=1; no new routes; old clients unchanged"
+    "source_gated_prepare_capability": "GET /v1/models 200: x-s2st-source-gated-prepare=1; no new routes; old clients unchanged",
+    "upstream_prepare33": "Only move existing first-valid-PCM barrier to after private init_ok, before original source epoch; empty/cancel closes original private session under existing API guard"
   }
 }

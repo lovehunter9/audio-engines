@@ -58,9 +58,6 @@ class LiveSession(FileSession):
         wake = asyncio.create_task(prepare_native_translation(
             self.context['directory'] / 'gpu-stage-fifo', self.directory / 'mt-wake.json'))
         try:
-            await self.first_input.wait()
-            if not self.input_received:
-                raise ValueError('No source audio was received')
             return await self._run_source()
         finally:
             await asyncio.shield(wake)
@@ -102,6 +99,10 @@ class LiveSession(FileSession):
                             raise RuntimeError(str(event))
                         if kind == ('ready' if self.family == 'tencent' else 'init_ok'):
                             break
+                    if self.family == 'youdao':
+                        await self.first_input.wait()
+                        if not self.input_received:
+                            raise ValueError('No source audio was received')
                     epoch = time.monotonic()
                     sink.begin_source(epoch)
                     received = deque()
