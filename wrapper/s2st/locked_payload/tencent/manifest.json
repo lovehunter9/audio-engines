@@ -163,7 +163,7 @@
     "profile.json": "e5b7fd63a730180b4794b61454250e6cda7bcc8730524cf61796fad12071d9d3",
     "s2st-runtime-20261125.json": "704fa2b3772d923cf1c160699f43dac2cf655ac59bcbf940bf5a83981c617778",
     "tencent/live_resource_observer.py": "a8a724ab1d7e7c9367bb52b776a2a2d085a4edddad627b4da86b8b2e0c59a024",
-    "tencent/live_tencent_app.py": "7548973441a6c137ac45ecaa9d29c776d97ab88f50522f3396769787c441432f",
+    "tencent/live_tencent_app.py": "2a5db7b1c6efe285aa24d7358f76f9691d2182ef8f5645f7e7bd5f4a67c54a5a",
     "tencent/locked_text_observer.py": "1048b8fc4ea40f1be6da71c41fc45fa18696f135dcf46135f6cd65ca12a5431f",
     "tencent/ming_services.py": "d75a00a4a261f1a4468b2473a40b6e9d2fac60dbc1e5bb3a5bdd6ffdd229e5bb",
     "tencent/official_audio_features.py": "a62291644ffb2e5846f6020b6f3d6e06e8a0705e69b07bc32593ae40477446bd",
@@ -193,7 +193,7 @@
     {
       "source": "src/engine/locked/tencent/live_tencent_app.py",
       "target": "tencent/live_tencent_app.py",
-      "sha256": "7548973441a6c137ac45ecaa9d29c776d97ab88f50522f3396769787c441432f"
+      "sha256": "2a5db7b1c6efe285aa24d7358f76f9691d2182ef8f5645f7e7bd5f4a67c54a5a"
     },
     {
       "source": "src/quantized/conformance_20261125/official_runtime_source_identity.py",

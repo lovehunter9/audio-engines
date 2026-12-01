@@ -27,6 +27,7 @@ async def prime_native(translation, settings, pool, output):
     session = translation.VLLMSession(None, settings, 'target_only', 'zh-en')
     terminal = None
     try:
+        await session.prepare()
         async for event in session.push(np.frombuffer(pcm, '<i2').astype(np.float32) / 32768):
             pass
         async for event in session.finish():
@@ -43,6 +44,7 @@ async def prime_native(translation, settings, pool, output):
         'scope': 'Excluded startup inference before HTTP readiness; no TTS request',
         'source_pcm_sha256': hashlib.sha256(pcm).hexdigest(),
         'frames': 160000, 'elapsed_seconds': time.monotonic() - started,
+        'original_prepare_called': True,
         'official_session': True, 'native_sequences_reset': [0, 1],
     }, indent=2) + '\n')
 
