@@ -22,6 +22,13 @@ from .lifecycle import services
 from .live_session import LiveSession
 
 
+def empty_live_stop(family, session, error):
+    return (family == 'youdao' and isinstance(session, LiveSession)
+            and not getattr(session, 'input_received', True)
+            and (isinstance(error, asyncio.CancelledError)
+                 or isinstance(error, ValueError) and str(error) == 'No source audio was received'))
+
+
 def resolve_direction(direction=None, source_lang=None, target_lang=None):
     if direction:
         if direction not in ('zh2en', 'en2zh'):
@@ -124,7 +131,8 @@ def build_app(family, args, supports):
                 result = await running
             except BaseException as error:
                 # An interrupted original backend request may retain session
-                state['fault'] = type(error).__name__
+                if not empty_live_stop(family, session, error):
+                    state['fault'] = type(error).__name__
                 raise
             finally:
                 with CancelScope(shield=True):

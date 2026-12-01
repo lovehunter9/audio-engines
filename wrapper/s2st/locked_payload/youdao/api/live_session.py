@@ -20,11 +20,13 @@ class LiveSession(FileSession):
         self.incoming = asyncio.Queue(maxsize=8)
         self.ended = False
         self.first_input = asyncio.Event()
+        self.input_received = False
 
     async def feed(self, pcm):
         if self.ended or not pcm or len(pcm) % 2:
             raise ValueError('Expected nonempty mono PCM16 bytes before end')
         await self.incoming.put(pcm)
+        self.input_received = True
         self.first_input.set()
 
     async def end(self):
@@ -32,6 +34,7 @@ class LiveSession(FileSession):
             raise ValueError('Duplicate end record')
         self.ended = True
         await self.incoming.put(None)
+        self.first_input.set()
 
     async def frames(self):
         size = 3200 if self.family == 'tencent' else 2560
@@ -48,28 +51,35 @@ class LiveSession(FileSession):
                 del pending[:size]
 
     async def run(self):
+        if self.family != 'youdao':
+            return await self._run_source()
+        self.request_started = time.monotonic()
+        from early_mt_wake import prepare_native_translation
+        wake = asyncio.create_task(prepare_native_translation(
+            self.context['directory'] / 'gpu-stage-fifo', self.directory / 'mt-wake.json'))
+        try:
+            await self.first_input.wait()
+            if not self.input_received:
+                raise ValueError('No source audio was received')
+            return await self._run_source()
+        finally:
+            await asyncio.shield(wake)
+
+    async def _run_source(self):
         import numpy as np
         import websockets
         from frozen_ming_sink import FrozenMingSink
 
         sink = FrozenMingSink(self.directory / 'ming', 'zh-en' if self.direction == 'zh2en' else 'en-zh')
         sender = receiver = None
-        translation_wake = None
         fifo = None
-        started = time.monotonic()
+        started = self.request_started if self.family == 'youdao' else time.monotonic()
         epoch = None
         text = ''
         last_text = None
         terminal = None
         upstream_path = self.directory / ('received-events.jsonl' if self.family == 'tencent' else 'transport.jsonl')
         url = 'ws://127.0.0.1:25280/translate/ws' if self.family == 'tencent' else 'ws://127.0.0.1:25322/ws/simul-demo'
-        if self.family == 'youdao':
-            async def wake_after_input():
-                await self.first_input.wait()
-                from early_mt_wake import prepare_native_translation
-                await prepare_native_translation(self.context['directory'] / 'gpu-stage-fifo',
-                                                 self.directory / 'mt-wake.json')
-            translation_wake = asyncio.create_task(wake_after_input())
         try:
             await sink.start()
             with (self.directory / 'source.f32').open('w+b') as source, upstream_path.open('w', buffering=1) as log:
@@ -170,12 +180,4 @@ class LiveSession(FileSession):
             await asyncio.gather(*(task for task in (sender, receiver) if task is not None), return_exceptions=True)
             if fifo:
                 await fifo.close()
-            try:
-                if translation_wake is not None:
-                    if not self.first_input.is_set():
-                        translation_wake.cancel()
-                        await asyncio.gather(translation_wake, return_exceptions=True)
-                    else:
-                        await asyncio.shield(translation_wake)
-            finally:
-                await sink.close()
+            await sink.close()
