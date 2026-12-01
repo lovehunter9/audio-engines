@@ -219,6 +219,15 @@ os.makedirs(WAV_STORE_DIR, exist_ok=True)
 
 CHUNK_ASR_SECONDS = 2.0
 CHUNK_ASR_SIZE = int(CHUNK_ASR_SECONDS * SAMPLING_RATE)
+
+
+def startup_asr_size(consumed, step, lookahead, first):
+    if first:
+        return step + lookahead
+    if consumed < step + lookahead + step:
+        return max(1, step // 2)
+    return CHUNK_ASR_SIZE
+
 STEP_MS = int(CHUNK_ASR_SECONDS * 1000)
 LOOKAHEAD_MS = 160
 UNFIX_TOKEN_NUM = 1
@@ -1015,6 +1024,7 @@ async def asr_stream_api_v1(request: Request, ws: Websocket):
             max_new_tokens = max(1, int((step + lookahead) / 1280))
             max_new_tokens_floor = min(32, max(4,2 * int(step / 1280)))
             is_first = True
+            startup_samples_consumed = 0
             total_secs = LOOKAHEAD_MS / 1000.0
             is_halluc = False
             halluc_reason = ""
@@ -1086,22 +1096,15 @@ async def asr_stream_api_v1(request: Request, ws: Websocket):
                     continue
 
                 #-------- Start iterating over audio_buf -------#
-                while audio_buf_len - tmp_audio_pointer >= CHUNK_ASR_SIZE:
-                    if is_first:
-                        asr_state.chunk_size_sec = (step + lookahead) / sr
-                        chunk_size_samples = int(round(float(asr_state.chunk_size_sec) * sr))
-                        asr_state.chunk_size_samples = max(1, chunk_size_samples)
-                        audio_seg = audio_buf[tmp_audio_pointer:tmp_audio_pointer + step + lookahead]
-                        is_first = False
-                        total_secs += (step + lookahead) / sr
-                        tmp_audio_pointer = step + lookahead
-                    else:
-                        asr_state.chunk_size_sec = CHUNK_ASR_SECONDS
-                        chunk_size_samples = int(round(float(asr_state.chunk_size_sec) * sr))
-                        asr_state.chunk_size_samples = max(1, chunk_size_samples)
-                        audio_seg = audio_buf[tmp_audio_pointer:tmp_audio_pointer + CHUNK_ASR_SIZE]
-                        tmp_audio_pointer += CHUNK_ASR_SIZE
-                        total_secs += CHUNK_ASR_SECONDS
+                while audio_buf_len - tmp_audio_pointer >= startup_asr_size(startup_samples_consumed, step, lookahead, is_first):
+                    segment_size = startup_asr_size(startup_samples_consumed, step, lookahead, is_first)
+                    asr_state.chunk_size_sec = segment_size / sr
+                    asr_state.chunk_size_samples = segment_size
+                    audio_seg = audio_buf[tmp_audio_pointer:tmp_audio_pointer + segment_size]
+                    tmp_audio_pointer += segment_size
+                    total_secs += segment_size / sr
+                    startup_samples_consumed += segment_size
+                    is_first = False
 
                     # Streaming VAD
                     speech_ended_in_this_chunk = False
