@@ -1,13 +1,10 @@
-"""Original SimulInfer app/session, with only its model-call transport replaced.
-
-The author GGUF implementation lacks a model server. This adapter preserves
-the original app's session settings, VAD, WAIT, prompt/history, ST and EOF.
-"""
+"""Original native session with a bounded initial live delivery schedule."""
 import argparse
 import asyncio
 import dataclasses
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import uvicorn
@@ -51,8 +48,8 @@ async def prime_native(translation, settings, pool, output):
 
 
 def install_initial_policy(app, settings):
-    if settings.st_wait_chunks != 4:
-        raise ValueError('Initial-only policy requires the locked fallback of four')
+    if (settings.st_wait_chunks, settings.chunk_ms, settings.first_chunk_ms) != (4, 1600, 1600):
+        raise ValueError('Initial-only policy requires the locked four/1600ms baseline')
     original_settings, original_session = app.session_settings, app.VLLMSession
 
     def request_settings(settings, use_vad, response_mode=None, model_type=None, *, transport=None):
@@ -62,16 +59,32 @@ def install_initial_policy(app, settings):
     class InitialSession(original_session):
         def __init__(self, model, selected, mode, direction, http=None):
             self.initial_pending = selected.st_wait_chunks == 2 and direction == 'en-zh'
+            self.initial_text = ''
+            self.align_pending = False
+            if self.initial_pending:
+                selected = dataclasses.replace(selected, chunk_ms=800, first_chunk_ms=800)
             if selected.st_wait_chunks == 2 and not self.initial_pending:
                 selected = dataclasses.replace(selected, st_wait_chunks=4)
             super().__init__(model, selected, mode, direction, http)
 
         async def step(self, samples, valid, *, final=False):
             event = await super().step(samples, valid, final=final)
-            if self.initial_pending and event.get('action') == 'EMIT' and event.get('text', '').strip():
-                self.settings = dataclasses.replace(self.settings, st_wait_chunks=4)
+            if self.align_pending:
+                self.settings = dataclasses.replace(self.settings, chunk_ms=1600)
                 self.api.settings = self.settings
-                self.initial_pending = False
+                self.align_pending = False
+            elif self.initial_pending:
+                if event.get('action') == 'EMIT':
+                    self.initial_text += event.get('text', '')
+                units = len(re.findall(r'[\u3400-\u9fffA-Za-z0-9]', self.initial_text))
+                if units >= 4 or self.cursor >= 128000 or final:
+                    remaining = (-self.cursor) % 25600
+                    chunk_ms = remaining // 16 if remaining and not final else 1600
+                    self.settings = dataclasses.replace(self.settings, st_wait_chunks=4,
+                                                        first_chunk_ms=1600, chunk_ms=chunk_ms)
+                    self.api.settings = self.settings
+                    self.initial_pending = False
+                    self.align_pending = chunk_ms != 1600
             return event
 
     app.session_settings, app.VLLMSession = request_settings, InitialSession
@@ -152,9 +165,9 @@ async def serve(options):
         'original_app_sha256': hashlib.sha256(Path(app.__file__).read_bytes()).hexdigest(),
         'settings': dataclasses.asdict(settings), 'special_tokens': specials,
         'unchanged': ['VAD configuration/CPU placement',
-                      'source/frame schedule and 1600ms boundaries', 'HTTP and Chinese policy', 'EOF', 'prompt render and history',
+                      'source samples and later 1600ms boundaries', 'HTTP and Chinese policy', 'EOF', 'prompt render and history',
                       'native greedy and no-repeat3 policy', 'external frozen MING'],
-        'initial_ws_en_zh': 'ST fallback two until first nonempty EMIT; immediately restore four; no reset reactivation',
+        'initial_ws_en_zh': '800ms/fallback2 until four units or8s; align to1600ms grid and restore4; no reset reactivation',
         'compatibility': ['Replace ChatAPI model transport only',
                           'Original model discovery uses local metadata transport because native GGUF has no HTTP /models',
                           'Reuse native GGUF text/audio encoder and weights',
