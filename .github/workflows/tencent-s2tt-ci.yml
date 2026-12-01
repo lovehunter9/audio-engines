@@ -1,0 +1,67 @@
+name: tencent-s2tt-ci
+on:
+  push:
+    branches: [codex/tencent-s2tt]
+    tags: [v*, tencent-s2tt-*]
+  workflow_dispatch:
+    inputs:
+      namespace:
+        description: Image namespace
+        default: beclab
+      image_tag:
+        description: Development image tag
+        required: true
+      source_image:
+        description: Verified Tencent CUDA runtime source image
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: tencent-s2tt-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.event_name != 'push' || github.ref_type == 'tag' || github.repository == 'beclab/audio-engines'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, platform: linux/amd64, runner: ubuntu-latest}
+          - {arch: arm64, platform: linux/arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check inputs
+        env:
+          SOURCE_IMAGE: ${{ inputs.source_image || vars.TENCENT_S2TT_SOURCE_IMAGE }}
+        run: test -n "$SOURCE_IMAGE"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASS }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: bases/tencent-s2tt/Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: true
+          provenance: false
+          tags: ${{ inputs.namespace || github.repository_owner }}/audio-tencent-s2tt:${{ inputs.image_tag || github.ref_name }}-${{ matrix.arch }}
+          build-args: |
+            SOURCE_IMAGE=${{ inputs.source_image || vars.TENCENT_S2TT_SOURCE_IMAGE }}
+            VERSION=${{ inputs.image_tag || github.ref_name }}
+            COMMIT=${{ github.sha }}
+  manifest:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASS }}
+      - name: Merge architectures
+        env:
+          IMAGE: ${{ inputs.namespace || github.repository_owner }}/audio-tencent-s2tt:${{ inputs.image_tag || github.ref_name }}
+        run: docker buildx imagetools create --tag "$IMAGE" "$IMAGE-amd64" "$IMAGE-arm64"

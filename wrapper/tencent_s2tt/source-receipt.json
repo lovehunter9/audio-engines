@@ -1,0 +1,61 @@
+{
+  "source_scope": "Tencent19 translation only; no MING, TTS or Youdao imports",
+  "selected_official_modules": [
+    "__init__",
+    "audio",
+    "budget",
+    "config",
+    "model_discovery",
+    "noise",
+    "target_language",
+    "translation",
+    "vad",
+    "vad_firered"
+  ],
+  "sources": {
+    "tencent_revised_rpc.py": "src/engine/locked/tencent/tencent_revised_rpc.py",
+    "official_audio_features.py": "src/quantized/conformance_20261125/official_audio_features.py",
+    "gpu_handoff.py": "src/engine/locked/tencent/gpu_handoff.py",
+    "runtime_cuda_libraries.py": "src/quantized/conformance_20261125/runtime_cuda_libraries.py",
+    "config.toml": "src/engine/reference/tencent-reference.toml",
+    "vendor/simulst_mm/model/processing.py": "src/official/vendor_20261126/simulst/simulst_mm/model/processing.py",
+    "vendor/simulinfer/model_discovery.py": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/model_discovery.py",
+    "vendor/simulinfer/noise.py": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/noise.py",
+    "vendor/simulinfer/translation.py": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/translation.py",
+    "vendor/simulinfer/vad_firered.py": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/vad_firered.py",
+    "vendor/simulinfer/vad.py": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/vad.py",
+    "vendor/simulinfer/config.py": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/config.py",
+    "vendor/simulinfer/target_language.py": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/target_language.py",
+    "vendor/simulinfer/__init__.py": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/__init__.py",
+    "vendor/simulinfer/audio.py": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/audio.py",
+    "vendor/simulinfer/budget.py": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/budget.py",
+    "vendor/simulinfer/templates/openai.jinja": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/templates/openai.jinja",
+    "vendor/simulinfer/templates/simulst.jinja": "src/official/vendor_20261126/Hy-SimulMT/SimulInfer/simulinfer/templates/simulst.jinja"
+  },
+  "adaptations": [
+    "GPU child-client layout",
+    "Apply validated child SDK environment directly to native child",
+    "Drain canceled native RPC under original lock before reuse"
+  ],
+  "files_sha256": {
+    "gpu_handoff.py": "831358e2515074f613d51b8e25623192920fa0622394a73f21fe74d055222b28",
+    "runtime_cuda_libraries.py": "3a56b9e3357efa7d4cbef5de380bb7531d14ce7a3303d042e725457e58ae1a77",
+    "official_audio_features.py": "a62291644ffb2e5846f6020b6f3d6e06e8a0705e69b07bc32593ae40477446bd",
+    "tencent_revised_rpc.py": "3bd5c055df68916bb767fb4cd49df57765810dbd102e9f44beee61a57532ffbe",
+    "config.toml": "9ed0f440e69d4e1197bf78c2433b530a5278bace34e8c8ac82f0786782d1d566",
+    "initial_policy.py": "49efa4da4c381d2441e980bb6c20bbfab6b6e1632d663edea28f64c9e0611332",
+    "vendor/simulinfer/config.py": "c8284d816eff5e601a4dadf1d5942feaaf558ab8a48f40fd086d0d0c20401ad6",
+    "vendor/simulinfer/budget.py": "df6cf22a7cc6165b851f9060ad204e8436e60c6d91c468a689ba74e2ec534540",
+    "vendor/simulinfer/target_language.py": "1832a50222bf3f42cad2f18d3983ffb202bb458148fa036d5fb26d5e8549f2c6",
+    "vendor/simulinfer/__init__.py": "ef3342faad1a51dbfe69f641c2f3915b7e60179bb8f4b02e188af82191eb3c60",
+    "vendor/simulinfer/model_discovery.py": "5c767a40ef3697544682f6992b23483709f4410039cf95e08e684510b0fc1e33",
+    "vendor/simulinfer/translation.py": "d506ee8b699d5418722e408e80c6dfecab19973bef194112232b467d0f5122b7",
+    "vendor/simulinfer/vad_firered.py": "2845245057cf3ebca4fab045a15b6d37a8091ce67a62f00e9a5cef006af4c157",
+    "vendor/simulinfer/noise.py": "d8fe10905361095d1359573bb84c55036e1879f1128641963689dec43f5faf8a",
+    "vendor/simulinfer/audio.py": "6ce480175f8e4f846a7e9a722f1972d65733da59b16dbbf3ba6452e1720d5bae",
+    "vendor/simulinfer/vad.py": "79dcb8689bb21684f2885ac38aa8810473ae8564ecc8dfdbbcc9cf559384c582",
+    "vendor/simulinfer/templates/simulst.jinja": "db713860aca9a320dc76211bdacc77092861772278f8655e84c4553c649466cc",
+    "vendor/simulinfer/templates/openai.jinja": "2e355b1abd212976edf1a79907d1c0070983536a7aeb29830638ebb5f8e0ff11",
+    "vendor/simulst_mm/model/processing.py": "999a35f26a01db13d865c375c2aee98f17cafe78d4e77848af49c8699ad79569"
+  }
+}
