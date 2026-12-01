@@ -547,6 +547,8 @@ def _protocol(path):
 
 
 def _operation_id(module, cap, method, path):
+    if module == "tencent_s2tt" and method == "WS" and path == "/v1/audio/translations/stream":
+        return "audio.translate.stream"
     if cap == "tts_dialogue" and path == "/v1/audio/speech":
         return "speech.dialogue"
     if cap == "sound_fx":

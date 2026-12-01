@@ -196,6 +196,6 @@ def build_app(factory=None):
                 await asyncio.gather(*(task for task in (worker, monitor, receiving) if task), return_exceptions=True)
                 try:
                     await socket.close()
-                except (RuntimeError, asyncio.CancelledError):
+                except (RuntimeError, WebSocketDisconnect, asyncio.CancelledError):
                     pass
     return app
