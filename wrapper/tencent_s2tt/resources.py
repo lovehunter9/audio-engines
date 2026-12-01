@@ -12,12 +12,15 @@ class Resources:
         self.cached = {}
         self.cached_at = 0
         self.device_peak = 0
+        self.sample_number = 0
 
     def sample(self):
         now = time.monotonic()
         if now-self.cached_at < 2:
             return self.cached
-        value = {'sampled_monotonic': now, 'device_scope': 'shared_device',
+        self.sample_number += 1
+        value = {'sampled_monotonic': now, 'sampled_unix_ms': round(time.time()*1000),
+                 'sample_number': self.sample_number, 'device_scope': 'shared_device',
                  'model_buffer_scope': 'native_cuda_buffers_excludes_driver_context'}
         if self.native_log and Path(self.native_log).is_file():
             buffers = {}

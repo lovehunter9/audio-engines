@@ -92,6 +92,9 @@ class Backend:
                     await pool.reset()
                     self.initialized = True
                 return await super().generate(*args, **kwargs)
+            async def close(self):
+                if self.initialized:
+                    await super().close()
         translation.ChatAPI = API
         shim = SimpleNamespace(session_settings=session_settings, VLLMSession=translation.VLLMSession)
         install_initial_policy(shim, settings)
@@ -107,9 +110,8 @@ class Backend:
 
     async def translate(self, chunks, direction, emit, context=None, transport='ws'):
         import numpy as np
-        if self.lock.locked():
-            raise RuntimeError('The translator is already processing a session')
-        async with self.lock:
+        owned = False
+        try:
             selected = self.factory.session_settings(self.settings, True, None, 'target_only', transport=transport)
             engine = self.factory.VLLMSession(selected.models['target_only'], selected, 'target_only',
                 'zh-en' if direction == 'zh2en' else 'en-zh')
@@ -128,9 +130,18 @@ class Backend:
                     first_text = first_text if first_text is not None else time.monotonic()-started
                     await emit({'type': 'translation_delta', 'text': event['text'],
                                 'source_end_ms': event.get('end_ms')})
+                if kind in ('chunk', 'flush'):
+                    await emit({'type': 'progress', 'source_end_ms': event.get('end_ms'),
+                        'action': event.get('action'), 'is_silence': event.get('is_silence'),
+                        'recovery': event.get('recovery'), 'has_text': bool(event.get('text'))})
             try:
                 await engine.prepare()
                 async for pcm in chunks:
+                    if not owned:
+                        if self.lock.locked():
+                            raise RuntimeError('Translator is busy')
+                        await self.lock.acquire()
+                        owned = True
                     if not pcm or len(pcm) % 2:
                         raise ValueError('Expected nonempty mono PCM16')
                     if context:
@@ -163,6 +174,9 @@ class Backend:
                 except asyncio.CancelledError:
                     await closing
                     raise
+        finally:
+            if owned:
+                self.lock.release()
 
     async def close(self):
         self.ready = False

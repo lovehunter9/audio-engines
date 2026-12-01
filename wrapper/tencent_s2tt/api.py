@@ -63,6 +63,14 @@ def build_app(factory=None):
              repo='tencent/Hy-SimulMT-30B-A3B-GGUF', model_format='gguf', quantization='Q4_K_M')
     mount_metrics(app, nvml_fallback=True, torch_probe=False)
 
+    @app.middleware('http')
+    async def capacity(request, call_next):
+        response = await call_next(request)
+        if request.url.path == '/v1/models':
+            response.headers['x-s2st-source-gated-prepare'] = '1'
+            response.headers['x-s2st-session-active'] = str(int(bool(state['backend'] and state['backend'].lock.locked())))
+        return response
+
     async def finished(chunks, selected, emit, context=None, transport='http'):
         backend = state['backend']
         result = await backend.translate(chunks, selected, emit, context, transport)
@@ -149,8 +157,6 @@ def build_app(factory=None):
                 await asyncio.sleep(2)
         try:
             available()
-            if state['backend'].lock.locked():
-                raise ValueError('Translator is busy')
             init = await asyncio.wait_for(socket.receive_json(), 30)
             selected = direction(init.get('direction', 'zh2en'))
             if init.get('sample_rate', 16000) != 16000 or init.get('format', 'pcm_s16le') != 'pcm_s16le':
@@ -184,7 +190,9 @@ def build_app(factory=None):
             pass
         except Exception as error:
             try:
-                await emit({'type': 'error', 'message': str(error)})
+                busy = 'busy' in str(error).lower()
+                await emit({'type': 'error', 'code': 'translator_busy' if busy else 'translation_error',
+                    'message': '模型正在被另一个翻译会话使用，请结束该会话后重试。' if busy else str(error)})
             except (RuntimeError, WebSocketDisconnect):
                 pass
         finally:
