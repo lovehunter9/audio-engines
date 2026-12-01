@@ -1,6 +1,7 @@
 """Kokoro-82M text to speech in this process, on PyTorch XPU (Intel Arc) or CPU.
 
-English only: the American (a*) and British (b*) voice packs of the v1.0 weights. One forward
+The v1.1-zh weights: English (a*, b*) and Mandarin (z*) voice packs. Each sentence goes to the
+pipeline of its own language, so a Chinese reply to an English voice is still spoken. One forward
 pass per sentence, not a frame loop, so the card is busy for a few percent of playback time
 and an LLM sharing it keeps its decode speed.
 """
@@ -37,17 +38,20 @@ MODEL_REPO = (_runtime.model_repo.split() or [""])[0]
 HF_TOKEN = os.environ.get("HF_TOKEN") or None
 
 _args = EngineArgs()
-DEFAULT_VOICE = str(_args.text("--voice", "am_michael") or "am_michael")
+DEFAULT_VOICE = str(_args.text("--voice", "af_maple") or "af_maple")
+# Speaks the Chinese sentences of a request whose voice is English.
+ZH_VOICE = str(_args.text("--zh-voice", "zf_001") or "zf_001")
 DEVICE = str(_args.text("--device", "") or "").strip().lower()
 BUCKET_RATIO = _args.number("--bucket-ratio", 1.25)
 # Kokoro's context is 510 phonemes; the warm-up compiles up to this many at this speed.
 WARM_PHONEMES = _args.count("--warm-phonemes", 500)
-WARM_MIN_SPEED = _args.number("--warm-min-speed", 0.8)
+WARM_MIN_SPEED = _args.number("--warm-min-speed", 0.7)
 
 SR = 24000
-WEIGHTS = "kokoro-v1_0.pth"
+WEIGHTS = "kokoro-v1_1-zh.pth"
 # Language code a KPipeline takes, keyed by the voice id's first letter.
-LANGS = {"a": "a", "b": "b"}
+LANGS = {"a": "a", "b": "b", "z": "z"}
+_CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 SPEED_RANGE = (0.25, 4.0)
 
 _FORMATS = {
@@ -61,7 +65,7 @@ _FORMATS = {
 _state = _runtime.state
 _gen_lock = threading.Lock()
 
-_SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+|\n+")
+_SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+|(?<=[。！？；])\s*|\n+")
 # A shorter piece is merged into the next: each call has a fixed cost, and a lone "Okay." would
 # be spoken with the clipped prosody of a whole utterance.
 _STREAM_MIN_CHARS = 24
@@ -74,8 +78,8 @@ def _model_path():
                              cache_dir=os.environ.get("HF_HUB_CACHE"), token=HF_TOKEN)
 
 
-def english_voices(root):
-    """The voice ids under voices/ that the two English pipelines can speak, sorted."""
+def voices_in(root):
+    """The voice ids under voices/ that one of the pipelines can speak, sorted."""
     names = []
     for name in os.listdir(os.path.join(root, "voices")):
         stem, ext = os.path.splitext(name)
@@ -95,6 +99,22 @@ def pick_device(torch):
     return "cpu"
 
 
+def zh_speed(len_ps):
+    """v1.1-zh rushes past about 100 phonemes, having seen little longer Chinese: the upstream curve."""
+    if len_ps <= 83:
+        return 1.1
+    if len_ps < 183:
+        return 1.1 * (1 - (len_ps - 83) / 500)
+    return 0.88
+
+
+def route(text, voice):
+    """The pipeline and voice that speak this sentence."""
+    if _CJK.search(text):
+        return "z", voice if voice[0] == "z" else ZH_VOICE
+    return LANGS[voice[0]], voice
+
+
 def _sync(torch, device):
     if device == "xpu":
         torch.xpu.synchronize()
@@ -108,21 +128,33 @@ def _phonemes(pipeline, text):
                    for t in tokens if t.phonemes).strip()
 
 
-def _warm(torch, model, pipeline, pack, device):
+def _warm(torch, model, pipelines, packs, device):
+    """Compile every conv bucket the shortest input and the longest English and Chinese ones meet."""
     from .. import conv_buckets
 
-    sample = _phonemes(pipeline, "Tomorrow will be cloudy, with a chance of light rain in the "
-                                 "evening and temperatures around eight degrees.")
-    longest = ((sample + " ") * (WARM_PHONEMES // max(1, len(sample)) + 1))[:WARM_PHONEMES].strip()
+    samples = (("a", DEFAULT_VOICE, "Tomorrow will be cloudy, with a chance of light rain in the "
+                                    "evening and temperatures around eight degrees."),
+               ("z", ZH_VOICE, "明天多云，傍晚可能有小雨，气温八度左右，北风三级。"))
+    longest = []
+    for lang, voice, text in samples:
+        pipeline = pipelines[lang]
+        ps = _phonemes(pipeline, text)
+        ps = ((ps + " ") * (WARM_PHONEMES // max(1, len(ps)) + 1))[:WARM_PHONEMES].strip()
+        longest.append((ps, pipeline.load_voice(packs[voice])))
 
-    def forward(ps, speed):
+    def forward(ps, pack, speed):
         with torch.inference_mode():
             model(ps, pack[len(ps) - 1].to(device), speed)
 
+    def calibrate():
+        forward("ə", longest[0][1], 2.0)
+        for ps, pack in longest:
+            forward(ps, pack, WARM_MIN_SPEED)
+
     t0 = time.time()
-    n = conv_buckets.warm(model, lambda: (forward("ə", 2.0), forward(longest, WARM_MIN_SPEED)))
+    n = conv_buckets.warm(model, calibrate)
     _sync(torch, device)
-    log.info("warmed %d conv primitives up to %d phonemes in %.1fs", n, len(longest),
+    log.info("warmed %d conv primitives up to %d phonemes in %.1fs", n, WARM_PHONEMES,
              time.time() - t0)
 
 
@@ -131,12 +163,12 @@ def _load():
     from kokoro import KModel, KPipeline
 
     root = _model_path()
-    voices = english_voices(root)
-    if not voices:
-        raise RuntimeError("no English voice packs under %s/voices" % root)
-    if DEFAULT_VOICE not in voices:
-        raise RuntimeError("--voice %r is not one of this snapshot's voices (%s)"
-                           % (DEFAULT_VOICE, ", ".join(voices)))
+    voices = voices_in(root)
+    for flag, voice, lang in (("--voice", DEFAULT_VOICE, "ab"), ("--zh-voice", ZH_VOICE, "z")):
+        if voice not in voices or voice[0] not in lang:
+            raise RuntimeError("%s %r is not one of this snapshot's %s voices (%s)"
+                               % (flag, voice, "Chinese" if lang == "z" else "English",
+                                  ", ".join(v for v in voices if v[0] in lang)))
     device = pick_device(torch)
     if device == "xpu":
         from .. import conv_buckets
@@ -145,13 +177,18 @@ def _load():
     t0 = time.time()
     model = KModel(repo_id=MODEL_REPO, config=os.path.join(root, "config.json"),
                    model=os.path.join(root, WEIGHTS)).to(device).eval()
-    pipelines = {code: KPipeline(lang_code=code, repo_id=MODEL_REPO, model=model)
+    english = KPipeline(lang_code="a", repo_id=MODEL_REPO, model=False)
+
+    def en_callable(text):
+        return next(english(text)).phonemes
+
+    pipelines = {code: KPipeline(lang_code=code, repo_id=MODEL_REPO, model=model,
+                                 **({"en_callable": en_callable} if code == "z" else {}))
                  for code in sorted({LANGS[v[0]] for v in voices})}
     packs = {v: os.path.join(root, "voices", v + ".pt") for v in voices}
     log.info("Kokoro on %s in %.1fs, %d voices", device, time.time() - t0, len(voices))
-    pipeline = pipelines[LANGS[DEFAULT_VOICE[0]]]
     if device == "xpu":
-        _warm(torch, model, pipeline, pipeline.load_voice(packs[DEFAULT_VOICE]), device)
+        _warm(torch, model, pipelines, packs, device)
     return model, pipelines, packs, voices, device, torch.inference_mode
 
 
@@ -160,7 +197,7 @@ def _boot():
         model, pipelines, packs, voices, device, no_grad = _load()
         _state.update(model=model, pipelines=pipelines, packs=packs, voices=voices, device=device,
                       no_grad=no_grad)
-        for text in ("Okay.", "I turned off the living room light."):
+        for text in ("Okay.", "I turned off the living room light.", "好的，客厅的灯已经关了。"):
             _synthesize_blocking(text, DEFAULT_VOICE, 1.0)
         _state["ready"] = True
         log.info("ready: %s on %s, default voice %s", MODEL_NAME, device, DEFAULT_VOICE)
@@ -170,29 +207,33 @@ def _boot():
 
 
 def _synthesize_blocking(text, voice, speed):
-    pipeline = _state["pipelines"][LANGS[voice[0]]]
+    """One sentence, in the pipeline of its own language."""
+    lang, voice = route(text, voice)
+    pipeline = _state["pipelines"][lang]
+    pace = (lambda n: speed * zh_speed(n)) if lang == "z" else speed
     parts = []
     with _gen_lock:
         t0 = time.time()
         with _state["no_grad"]():
-            for result in pipeline(text, voice=_state["packs"][voice], speed=speed,
+            for result in pipeline(text, voice=_state["packs"][voice], speed=pace,
                                    split_pattern=None):
                 if result.audio is not None:
                     parts.append(result.audio.float().cpu().numpy())
         took = time.time() - t0
     audio = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
     secs = len(audio) / float(SR)
-    log.info("synthesized %.2fs of audio in %.2fs (RTF %.3f) for %d chars",
-             secs, took, took / secs if secs else 0.0, len(text))
+    log.info("synthesized %.2fs of audio in %.2fs (RTF %.3f) for %d chars as %s/%s",
+             secs, took, took / secs if secs else 0.0, len(text), lang, voice)
     return audio
 
 
-UNSPEAKABLE = ("Kokoro speaks English only, and nothing in this input could be read aloud; "
-               "misaki drops CJK text, along with English words written inside it")
+UNSPEAKABLE = ("nothing in this input could be read aloud: Kokoro speaks English and Mandarin "
+               "text, and misaki yields no phonemes for the rest")
 
 
 def _speak(text, voice, speed):
-    audio = _synthesize_blocking(text, voice, speed)
+    parts = [_synthesize_blocking(part, voice, speed) for part in chunks(text)]
+    audio = np.concatenate(parts)
     if not len(audio):
         raise HTTPException(status_code=422, detail=UNSPEAKABLE)
     return audio
@@ -219,20 +260,31 @@ def _wav_stream_header():
             + b"data" + struct.pack("<I", 0xFFFFFFFF))
 
 
+def _same_language(a, b):
+    return bool(_CJK.search(a)) == bool(_CJK.search(b))
+
+
+def _join(a, b):
+    return a + b if _CJK.search(a) else "%s %s" % (a, b)
+
+
 def chunks(text):
-    """Text split at sentence ends, a short piece merged into the one after it."""
+    """Text split at sentence ends, a short piece merged into its neighbour of the same language."""
     parts, buf = [], ""
     for piece in _SENTENCE_END.split(text.strip()):
         piece = (piece or "").strip()
         if not piece:
             continue
-        buf = "%s %s" % (buf, piece) if buf else piece
+        if buf and not _same_language(buf, piece):
+            parts.append(buf)
+            buf = ""
+        buf = _join(buf, piece) if buf else piece
         if len(buf) >= _STREAM_MIN_CHARS:
             parts.append(buf)
             buf = ""
     if buf:
-        if parts and len(buf) < _STREAM_MIN_CHARS:
-            parts[-1] = "%s %s" % (parts[-1], buf)
+        if parts and len(buf) < _STREAM_MIN_CHARS and _same_language(parts[-1], buf):
+            parts[-1] = _join(parts[-1], buf)
         else:
             parts.append(buf)
     return parts or [text.strip()]

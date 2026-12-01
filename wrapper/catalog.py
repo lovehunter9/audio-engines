@@ -112,7 +112,7 @@ BASES = {
     "crispasr": [
         (("tts",), "crispasr_tts"),
     ],
-    # Kokoro-82M (English presets) on PyTorch XPU, CPU fallback; one forward pass per sentence.
+    # Kokoro-82M v1.1-zh (English and Mandarin presets) on PyTorch XPU, CPU fallback; one forward pass per sentence.
     "kokoro-xpu": [
         (("tts",), "kokoro"),
     ],

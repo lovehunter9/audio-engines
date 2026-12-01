@@ -4486,15 +4486,20 @@ class FakeKokoroAudio:
         return np.zeros((self.n,), dtype="float32")
 
 
+def _has_cjk(text):
+    return any("\u4e00" <= ch <= "\u9fff" for ch in text)
+
+
 class FakeKokoroPipeline:
     # 0.5 s per call so a streamed body says how many sentences were spoken.
-    def __init__(self):
-        self.calls = []
+    def __init__(self, lang):
+        self.lang, self.calls = lang, []
 
     def __call__(self, text, voice=None, speed=1, split_pattern=None):
         self.calls.append((text, voice, speed))
-        # misaki yields no tokens for CJK, English words written inside it included.
-        if not any("\u4e00" <= ch <= "\u9fff" for ch in text):
+        # The English G2P yields nothing for CJK; neither yields anything without a letter.
+        speakable = any(ch.isalnum() for ch in text) and (self.lang == "z" or not _has_cjk(text))
+        if speakable:
             yield types.SimpleNamespace(audio=FakeKokoroAudio(12000))
 
 
@@ -4504,8 +4509,8 @@ def install_kokoro():
     from wrapper.caps import kokoro
 
     fake_soundfile()
-    pipes = {"a": FakeKokoroPipeline(), "b": FakeKokoroPipeline()}
-    voices = ["af_heart", "am_michael", "bm_george"]
+    pipes = {lang: FakeKokoroPipeline(lang) for lang in "abz"}
+    voices = ["af_maple", "af_sol", "bf_vale", "zf_001", "zm_010"]
     kokoro._state.update(ready=True, error=None, model=object(), pipelines=pipes,
                          packs={v: "/voices/%s.pt" % v for v in voices}, voices=voices,
                          device="cpu", no_grad=contextlib.nullcontext)
@@ -4520,23 +4525,23 @@ def t_kokoro():
         advertises_tasks(c, "kokoro")
         r = c.post("/v1/audio/speech", json={"input": "hello"})
         check("kokoro sync 200", r.status_code == 200, (r.status_code, r.text[:120]))
-        check("kokoro an unnamed voice is the default", pipes["a"].calls[-1][1] == "/voices/am_michael.pt",
+        check("kokoro an unnamed voice is the default", pipes["a"].calls[-1][1] == "/voices/af_maple.pt",
               pipes["a"].calls[-1:])
         check("kokoro an empty input is a 400",
               c.post("/v1/audio/speech", json={"input": "  "}).status_code == 400)
         check("kokoro an unknown voice is a 400",
-              c.post("/v1/audio/speech", json={"input": "hi", "voice": "zf_xiaobei"}).status_code == 400)
+              c.post("/v1/audio/speech", json={"input": "hi", "voice": "am_michael"}).status_code == 400)
         check("kokoro refuses ref_audio rather than answering in a preset",
               c.post("/v1/audio/speech",
                      json={"input": "hi", "ref_audio": "data:audio/wav;base64,AA"}).status_code == 400)
         check("kokoro a speed out of range is a 400",
               c.post("/v1/audio/speech", json={"input": "hi", "speed": 9}).status_code == 400)
-        c.post("/v1/audio/speech", json={"input": "cheerio", "voice": "bm_george", "speed": 1.2})
+        c.post("/v1/audio/speech", json={"input": "cheerio", "voice": "bf_vale", "speed": 1.2})
         check("kokoro a British voice goes to the British pipeline at its speed",
-              pipes["b"].calls[-1] == ("cheerio", "/voices/bm_george.pt", 1.2), pipes["b"].calls[-1:])
+              pipes["b"].calls[-1] == ("cheerio", "/voices/bf_vale.pt", 1.2), pipes["b"].calls[-1:])
         check("kokoro lists its voices",
-              c.get("/v1/audio/voices").json()["voices"] == [{"id": "af_heart"}, {"id": "am_michael"},
-                                                            {"id": "bm_george"}])
+              [v["id"] for v in c.get("/v1/audio/voices").json()["voices"]]
+              == ["af_maple", "af_sol", "bf_vale", "zf_001", "zm_010"])
         before = len(pipes["a"].calls)
         rs = c.post("/v1/audio/speech", json={
             "input": "The Blazers lost to the Lakers last night. Okay. Anything else I can do?",
@@ -4553,19 +4558,41 @@ def t_kokoro():
         check("kokoro stream refuses mp3",
               c.post("/v1/audio/speech", json={"input": "hi", "response_format": "mp3",
                                                "stream": True}).status_code == 400)
+
         zh = "正在查找OpenAI的最新新闻。"
         for stream in (False, True):
             rz = c.post("/v1/audio/speech", json={"input": zh, "response_format": "pcm",
                                                   "stream": stream})
-            check("kokoro refuses text it cannot speak rather than answering silence (stream=%s)"
-                  % stream, rz.status_code == 422 and "English only" in rz.text,
-                  (rz.status_code, rz.text[:120]))
+            text, voice, pace = pipes["z"].calls[-1]
+            check("kokoro speaks a Chinese reply to an English voice in the Chinese voice (stream=%s)"
+                  % stream, rz.status_code == 200 and len(rz.content) == 12000 * 2
+                  and (text, voice) == (zh, "/voices/zf_001.pt"), (rz.status_code, pipes["z"].calls[-1:]))
+        check("kokoro slows long Chinese sentences, the requested speed on top",
+              callable(pace) and pace(50) == 1.1 and abs(pace(300) - 0.88) < 1e-9, pace)
+        before = {k: len(p.calls) for k, p in pipes.items()}
         rm = c.post("/v1/audio/speech", json={
-            "input": zh * 2 + "\nHere is the latest OpenAI news for today.", "response_format": "pcm",
+            "input": zh + "Here is the latest OpenAI news for today.", "response_format": "pcm",
             "stream": True})
-        check("kokoro streams what it can speak when an earlier sentence has nothing to say",
-              rm.status_code == 200 and len(rm.content) == 12000 * 2, (rm.status_code, len(rm.content)))
-        rb0 = c.post("/v1/audio/speech/batch", json={"items": [{"input": "one"}, {"input": zh}]})
+        said = {k: [(t, v) for t, v, _s in p.calls[before[k]:]] for k, p in pipes.items()}
+        check("kokoro splits a mixed reply by language, each in its own voice",
+              rm.status_code == 200 and len(rm.content) == 2 * 12000 * 2
+              and said["z"] == [(zh, "/voices/zf_001.pt")]
+              and said["a"] == [("Here is the latest OpenAI news for today.", "/voices/af_maple.pt")],
+              (rm.status_code, said))
+        c.post("/v1/audio/speech", json={"input": "The light is off.", "voice": "zm_010"})
+        check("kokoro a Chinese voice reads English through the Chinese pipeline",
+              pipes["z"].calls[-1][:2] == ("The light is off.", "/voices/zm_010.pt"), pipes["z"].calls[-1:])
+        check("kokoro chunks keep short sentences with their own language",
+              cap.chunks("好的。灯已经关了。Anything else?")
+              == ["好的。灯已经关了。", "Anything else?"], cap.chunks("好的。灯已经关了。Anything else?"))
+
+        for stream in (False, True):
+            rz = c.post("/v1/audio/speech", json={"input": "🙂 …", "response_format": "pcm",
+                                                  "stream": stream})
+            check("kokoro refuses text it cannot speak rather than answering silence (stream=%s)"
+                  % stream, rz.status_code == 422 and "nothing in this input" in rz.text,
+                  (rz.status_code, rz.text[:120]))
+        rb0 = c.post("/v1/audio/speech/batch", json={"items": [{"input": "one"}, {"input": "🙂"}]})
         check("kokoro batch refuses an item it cannot speak", rb0.status_code == 422,
               (rb0.status_code, rb0.text[:120]))
         r2 = c.post("/v1/audio/speech?async=1", json={"input": "hello"})
@@ -4579,7 +4606,7 @@ def t_kokoro():
         check("kokoro mounts no websocket (one forward pass per sentence)",
               not any(m == "WS" for m, _p in paths), sorted(paths))
         rb = c.post("/v1/audio/speech/batch",
-                    json={"items": [{"input": "one"}, {"input": "two", "voice": "af_heart"}]})
+                    json={"items": [{"input": "one"}, {"input": "two", "voice": "af_sol"}]})
         check("kokoro batch 200", rb.status_code == 200, (rb.status_code, rb.text[:160]))
         if rb.status_code == 200:
             items = rb.json()["items"]
@@ -4587,7 +4614,7 @@ def t_kokoro():
                   [i["index"] for i in items] == [0, 1] and all(i["audio"] for i in items),
                   [(i["index"], len(i.get("audio") or "")) for i in items])
             check("kokoro batch items override the shared voice",
-                  pipes["a"].calls[-1][1] == "/voices/af_heart.pt", pipes["a"].calls[-1:])
+                  pipes["a"].calls[-1][1] == "/voices/af_sol.pt", pipes["a"].calls[-1:])
 
 
 def t_kokoro_not_ready():
@@ -4615,11 +4642,11 @@ def t_kokoro_voices():
 
     with tempfile.TemporaryDirectory() as root:
         os.makedirs(os.path.join(root, "voices"))
-        for name in ("am_michael.pt", "bf_emma.pt", "zf_xiaobei.pt", "jm_kumo.pt", "af_heart.pt",
+        for name in ("af_maple.pt", "bf_vale.pt", "zf_001.pt", "zm_010.pt", "jm_kumo.pt",
                      "notes.txt"):
             open(os.path.join(root, "voices", name), "w").close()
-        got = kokoro.english_voices(root)
-    check("kokoro speaks only the English voice packs", got == ["af_heart", "am_michael", "bf_emma"],
+        got = kokoro.voices_in(root)
+    check("kokoro speaks the English and Chinese voice packs", got == ["af_maple", "bf_vale", "zf_001", "zm_010"],
           got)
 
 
