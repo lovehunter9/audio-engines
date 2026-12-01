@@ -146,7 +146,7 @@ class Backend:
                 async for event in engine.finish():
                     await consume(event)
                 active_seconds += time.monotonic()-begin
-                if not terminal or terminal.get('full_text') != text or terminal.get('input_audio', {}).get('output_samples') != source_samples:
+                if not terminal or terminal.get('full_text') != text or engine.cursor != source_samples or terminal.get('duration_ms') != source_samples//16:
                     raise RuntimeError('Official final text/source acknowledgement differs')
                 duration = source_samples/16000
                 if context:
