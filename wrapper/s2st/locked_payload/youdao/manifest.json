@@ -10,7 +10,7 @@
     "api/integrity.py": "8ff0a0317837198778b8cee3bb08b5b77de2c478a24d6f6678465cfd1b9c0b54",
     "api/layout.py": "fccd418ec08f1c60806009b655af13eed519f6aa2f94c3cdaff58a532572f159",
     "api/lifecycle.py": "04322ba3f6cb4a37bd77db759d39cfa734dd04ebeebef3d465d75d9d2b3c7021",
-    "api/live_session.py": "e5d78736a3bec21db6bf08dbfc8673a987098341369f4ced6dc05f01523f28b1",
+    "api/live_session.py": "783618361c010186e7f963f085bcbf47a15c2d8573415d2d0e0e3410e926f622",
     "common/frozen_ming_sink.py": "b6c3304eb810a12e79dc97e77ae50e11da9337078410808fba3ff4d59925e2f1",
     "common/frozen_s2st/clause.py": "24e557b3c7012c85113ec8f797c97d27db1e5079498153eb158f7b7b6f68cdf7",
     "common/frozen_s2st/delivery.py": "10867d8866664172ff96c4e1f111124eca2f734ac1d1a71ca4268b5d8b7ec12b",
@@ -167,7 +167,7 @@
     "youdao/official_audio_features.py": "a62291644ffb2e5846f6020b6f3d6e06e8a0705e69b07bc32593ae40477446bd",
     "youdao/official_runtime_source_identity.py": "a9f8c3416843ff2a4d60475f92d069d314f63dd45c47010e203594ab0f60ea26",
     "youdao/r2t2_chunk_model.py": "7a7acb4a717c9f939728ee3dfc7ea13c2f3e4ec22b02a67e3b13d2917708a380",
-    "youdao/r2t2_ws_capacity.py": "857697370618c49e0c93964008e72755c2871acedf1d63a1d186dd0a0576badf",
+    "youdao/r2t2_ws_capacity.py": "06b9863f6442ede88d49c45e8386cfbaf33c60e4327bb7fcff42e046ec52b1e4",
     "youdao/r6_asr_admission.py": "4e4a9f37138f5dfee7a17d807b81739da5859c18bea169b0b38d6b88c39b6f4a",
     "youdao/r6_gpu_queue.py": "a13d78bd97a3d4ff2ac539be55156041af98474c07646873622a38ce7b6f6e2b",
     "youdao/r6_stage_proxy.py": "74e0acd754587dd97c72564f5097ecff13abad35daa93986bb257219998698f9",
@@ -215,7 +215,7 @@
     {
       "source": "src/engine/locked/youdao/r2t2_ws_capacity.py",
       "target": "youdao/r2t2_ws_capacity.py",
-      "sha256": "857697370618c49e0c93964008e72755c2871acedf1d63a1d186dd0a0576badf"
+      "sha256": "27e97c77986f2f53e79f6d0ac85b251d2bc98ffdb8c3165d2704710d72088ef8"
     },
     {
       "source": "src/quantized/conformance_20261125/asr_capacity_observer.py",
@@ -1010,7 +1010,7 @@
     {
       "source": "src/engine/locked/youdao/live_session.py",
       "target": "api/live_session.py",
-      "sha256": "e5d78736a3bec21db6bf08dbfc8673a987098341369f4ced6dc05f01523f28b1"
+      "sha256": "783618361c010186e7f963f085bcbf47a15c2d8573415d2d0e0e3410e926f622"
     },
     {
       "source": "src/engine/release_20261127/wrapper/s2st/locked_payload/youdao/api/layout.py",

@@ -225,9 +225,7 @@ def startup_asr_size(consumed, step, lookahead, first):
     if first:
         return step + lookahead
     if consumed < step + lookahead + step:
-        if consumed == step + lookahead:
-            return max(1, step // 4)
-        return step + lookahead + step - consumed
+        return max(1, step // 2)
     return CHUNK_ASR_SIZE
 
 STEP_MS = int(CHUNK_ASR_SECONDS * 1000)
