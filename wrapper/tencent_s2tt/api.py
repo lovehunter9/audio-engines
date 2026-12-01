@@ -17,13 +17,14 @@ from wrapper.contract import EngineArgs, register
 from wrapper.gpu import mount_metrics
 
 
-def build_app(factory=None):
+def build_app(factory=None, family="tencent"):
     args = EngineArgs()
     options = SimpleNamespace(cache=args.text('--cache-dir', '/data/s2st'),
         model=args.text('--translation-model', '/data/s2st/assets/Tencent_GGUF/Hy-SimulMT-30B-A3B-Q4_K_M.gguf'),
         metadata=args.text('--translation-metadata', '/data/s2st/assets/Tencent_meta'),
         vad=args.text('--vad-model', '/data/s2st/assets/Tencent_VAD'))
-    model = os.environ.get('MODEL_NAME', 'tencent/Hy-SimulMT-Q4_K_M')
+    is_youdao = family == 'youdao'
+    model = os.environ.get('MODEL_NAME', 'youdao/Confucius4-Q5_K_M' if is_youdao else 'tencent/Hy-SimulMT-Q4_K_M')
     state = {'backend': None, 'fault': None, 'loop': None}
     if factory is None:
         from .backend import Backend
@@ -48,7 +49,7 @@ def build_app(factory=None):
             await asyncio.gather(loading, return_exceptions=True)
             await backend.close()
 
-    app = FastAPI(title='Hy-SimulMT realtime speech translation to text', lifespan=lifespan)
+    app = FastAPI(title=('Confucius4' if is_youdao else 'Hy-SimulMT')+' realtime speech translation to text', lifespan=lifespan)
     def ready():
         return bool(state['backend'] and not state['fault'] and state['backend'].is_ready())
     def available():
@@ -58,9 +59,9 @@ def build_app(factory=None):
         if value not in ('zh2en', 'en2zh'):
             raise ValueError('direction must be zh2en or en2zh')
         return value
-    register(app, model_name=model, module='tencent_s2tt', served=['audio_s2s'],
+    register(app, model_name=model, module=family+'_s2tt', served=['audio_s2s'],
              is_ready=ready, error=lambda: state['fault'], task_api=True,
-             repo='tencent/Hy-SimulMT-30B-A3B-GGUF', model_format='gguf', quantization='Q4_K_M')
+             repo='youdao/Confucius4-T3PO-GGUF' if is_youdao else 'tencent/Hy-SimulMT-30B-A3B-GGUF', model_format='gguf', quantization='Q5_K_M' if is_youdao else 'Q4_K_M')
     mount_metrics(app, nvml_fallback=True, torch_probe=False)
 
     @app.middleware('http')
