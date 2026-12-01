@@ -72,6 +72,8 @@ class Backend:
         first_text = None
         active = 0.
         tasks = []
+        from early_mt_wake import prepare_native_translation
+        wake = asyncio.create_task(prepare_native_translation(self.directory/'gpu-stage-fifo',self.directory/('prepare-'+str(time.time_ns())+'.json')))
         try:
             iterator = chunks.__aiter__()
             try:
@@ -83,7 +85,8 @@ class Backend:
             await self.lock.acquire()
             owned = True
             async with websockets.connect('ws://127.0.0.1:25322/ws/simul-demo',max_size=16*1024**2,open_timeout=30) as socket:
-                await socket.send(json.dumps({'type':'init','direction':direction,'latency_mode':'native','enable_tts':False}))
+                init=json.loads(Path(__file__).with_name('profile.json').read_text())['private_init']
+                await socket.send(json.dumps(dict(init,direction=direction)))
                 while True:
                     value = json.loads(await asyncio.wait_for(socket.recv(),180))
                     if value.get('type')=='error': raise RuntimeError(str(value))
@@ -131,6 +134,7 @@ class Backend:
             for task in tasks: task.cancel()
             await asyncio.gather(*tasks,return_exceptions=True)
             if owned: self.lock.release()
+            await asyncio.shield(wake)
 
     async def close(self):
         self.ready = False
