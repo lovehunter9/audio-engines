@@ -874,11 +874,6 @@ async def asr_stream_api_v0(request: Request, ws: Websocket):
             _req_handler.close()
         await ws.close()
 
-def initial_asr_size(processed, step, lookahead, first):
-    selected = min(step, SAMPLING_RATE) if processed < 8 * SAMPLING_RATE + lookahead else step
-    return selected + lookahead if first else selected
-
-
 @app.websocket("/asr_stream_api_v1")
 async def asr_stream_api_v1(request: Request, ws: Websocket):
     """
@@ -1030,7 +1025,6 @@ async def asr_stream_api_v1(request: Request, ws: Websocket):
             prefix=""
             total_text=""
             ws_closed = False
-            initial_samples = 0
             
             while True:
                 data = await recv_queue.get()
@@ -1087,20 +1081,27 @@ async def asr_stream_api_v1(request: Request, ws: Websocket):
 
                 audio_buf = np.concatenate((audio_buf, audio_seg))
                 audio_buf_len = len(audio_buf)
-                if is_first and audio_buf_len < initial_asr_size(initial_samples, step, lookahead, True):
+                if is_first and audio_buf_len < int(step + lookahead):
                     await ws.send(json.dumps({}))
                     continue
 
                 #-------- Start iterating over audio_buf -------#
-                while audio_buf_len - tmp_audio_pointer >= initial_asr_size(initial_samples, step, lookahead, is_first):
-                    segment_size = initial_asr_size(initial_samples, step, lookahead, is_first)
-                    asr_state.chunk_size_sec = segment_size / sr
-                    asr_state.chunk_size_samples = segment_size
-                    audio_seg = audio_buf[tmp_audio_pointer:tmp_audio_pointer + segment_size]
-                    tmp_audio_pointer += segment_size
-                    total_secs += segment_size / sr
-                    initial_samples += segment_size
-                    is_first = False
+                while audio_buf_len - tmp_audio_pointer >= CHUNK_ASR_SIZE:
+                    if is_first:
+                        asr_state.chunk_size_sec = (step + lookahead) / sr
+                        chunk_size_samples = int(round(float(asr_state.chunk_size_sec) * sr))
+                        asr_state.chunk_size_samples = max(1, chunk_size_samples)
+                        audio_seg = audio_buf[tmp_audio_pointer:tmp_audio_pointer + step + lookahead]
+                        is_first = False
+                        total_secs += (step + lookahead) / sr
+                        tmp_audio_pointer = step + lookahead
+                    else:
+                        asr_state.chunk_size_sec = CHUNK_ASR_SECONDS
+                        chunk_size_samples = int(round(float(asr_state.chunk_size_sec) * sr))
+                        asr_state.chunk_size_samples = max(1, chunk_size_samples)
+                        audio_seg = audio_buf[tmp_audio_pointer:tmp_audio_pointer + CHUNK_ASR_SIZE]
+                        tmp_audio_pointer += CHUNK_ASR_SIZE
+                        total_secs += CHUNK_ASR_SECONDS
 
                     # Streaming VAD
                     speech_ended_in_this_chunk = False
