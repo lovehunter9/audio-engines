@@ -22,6 +22,21 @@ from .lifecycle import services
 from .live_session import LiveSession
 
 
+async def prepare_live_dependencies(directory):
+    import time
+    started = time.monotonic()
+    def load():
+        import numpy
+        import websockets
+        from frozen_s2st.speech import install
+        install()
+    await asyncio.to_thread(load)
+    (directory / 'live-dependencies-ready.json').write_text(json.dumps({
+        'scope': 'Required API-process imports only; no model or TTS request',
+        'seconds': time.monotonic() - started,
+    }) + '\n')
+
+
 def resolve_direction(direction=None, source_lang=None, target_lang=None):
     if direction:
         if direction not in ('zh2en', 'en2zh'):
@@ -77,6 +92,8 @@ def build_app(family, args, supports):
                 if not all(models.values()):
                     raise ValueError('Pass every local model asset path through ENGINE_ARGS; serving never downloads model weights')
                 async with services(family, cache, models, role) as context:
+                    if role == 's2st':
+                        await prepare_live_dependencies(context['directory'])
                     state.update(ready=True, context=context)
                     await asyncio.Future()
             except asyncio.CancelledError:
