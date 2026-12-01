@@ -19,13 +19,11 @@ class LiveSession(FileSession):
         self.source_samples = 0
         self.incoming = asyncio.Queue(maxsize=8)
         self.ended = False
-        self.first_input = asyncio.Event()
 
     async def feed(self, pcm):
         if self.ended or not pcm or len(pcm) % 2:
             raise ValueError('Expected nonempty mono PCM16 bytes before end')
         await self.incoming.put(pcm)
-        self.first_input.set()
 
     async def end(self):
         if self.ended:
@@ -63,13 +61,6 @@ class LiveSession(FileSession):
         terminal = None
         upstream_path = self.directory / ('received-events.jsonl' if self.family == 'tencent' else 'transport.jsonl')
         url = 'ws://127.0.0.1:25280/translate/ws' if self.family == 'tencent' else 'ws://127.0.0.1:25322/ws/simul-demo'
-        if self.family == 'youdao':
-            async def wake_after_input():
-                await self.first_input.wait()
-                from early_mt_wake import prepare_native_translation
-                await prepare_native_translation(self.context['directory'] / 'gpu-stage-fifo',
-                                                 self.directory / 'mt-wake.json')
-            translation_wake = asyncio.create_task(wake_after_input())
         try:
             await sink.start()
             with (self.directory / 'source.f32').open('w+b') as source, upstream_path.open('w', buffering=1) as log:
@@ -105,7 +96,12 @@ class LiveSession(FileSession):
                         fifo = BoundedReceiver(TimestampedSocket())
 
                     async def send():
+                        nonlocal translation_wake
                         async for pcm in self.frames():
+                            if self.family == 'youdao' and translation_wake is None:
+                                from early_mt_wake import prepare_native_translation
+                                translation_wake = asyncio.create_task(prepare_native_translation(
+                                    self.context['directory'] / 'gpu-stage-fifo', self.directory / 'mt-wake.json'))
                             samples = np.frombuffer(pcm, '<i2').astype(np.float32) / 32768
                             source.seek(0, 2)
                             source.write(samples.astype('<f4').tobytes())
@@ -172,10 +168,6 @@ class LiveSession(FileSession):
                 await fifo.close()
             try:
                 if translation_wake is not None:
-                    if not self.first_input.is_set():
-                        translation_wake.cancel()
-                        await asyncio.gather(translation_wake, return_exceptions=True)
-                    else:
-                        await asyncio.shield(translation_wake)
+                    await asyncio.shield(translation_wake)
             finally:
                 await sink.close()
