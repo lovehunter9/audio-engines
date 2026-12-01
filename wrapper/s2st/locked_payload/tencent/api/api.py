@@ -26,8 +26,9 @@ async def prepare_live_dependencies(directory):
     import time
     started = time.monotonic()
     def load():
-        import numpy
-        import websockets
+        from importlib import import_module
+        for name in ('numpy', 'websockets'):
+            import_module(name)
         from frozen_s2st.speech import install
         install()
     await asyncio.to_thread(load)

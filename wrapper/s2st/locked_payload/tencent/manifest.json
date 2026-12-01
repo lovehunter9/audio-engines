@@ -5,7 +5,7 @@
   "default_task_role": "s2st",
   "files_sha256": {
     "api/__init__.py": "cb4d9e41f4c7d0e854d49d6240c8f03520375a154b5dbe4dea0bed5b5cbf6399",
-    "api/api.py": "a0ee782c50157e797835d572a22426f9e312029b0f4adf5285e6724225128cf4",
+    "api/api.py": "96c3986f5fc695afb17ee3a712f7b8fba46459458bf719a69c5f6160e27bdb73",
     "api/file_session.py": "3518d341ff20ca8c9ea312c357583e9aff2cb3218ef413664b79935ca40f8e36",
     "api/integrity.py": "8ff0a0317837198778b8cee3bb08b5b77de2c478a24d6f6678465cfd1b9c0b54",
     "api/layout.py": "dc482b870d138848ac632ff25cd78e2031c8292cbe7d76f388ddb9ef0c2ea752",
@@ -1048,7 +1048,7 @@
     {
       "source": "src/engine/locked/api.py",
       "target": "api/api.py",
-      "sha256": "a0ee782c50157e797835d572a22426f9e312029b0f4adf5285e6724225128cf4"
+      "sha256": "96c3986f5fc695afb17ee3a712f7b8fba46459458bf719a69c5f6160e27bdb73"
     },
     {
       "source": "src/engine/locked/lifecycle.py",
