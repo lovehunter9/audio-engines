@@ -52,6 +52,7 @@ class LiveSession(FileSession):
 
         sink = FrozenMingSink(self.directory / 'ming', 'zh-en' if self.direction == 'zh2en' else 'en-zh')
         sender = receiver = None
+        translation_wake = None
         fifo = None
         started = time.monotonic()
         epoch = None
@@ -95,7 +96,12 @@ class LiveSession(FileSession):
                         fifo = BoundedReceiver(TimestampedSocket())
 
                     async def send():
+                        nonlocal translation_wake
                         async for pcm in self.frames():
+                            if self.family == 'youdao' and translation_wake is None:
+                                from early_mt_wake import prepare_native_translation
+                                translation_wake = asyncio.create_task(prepare_native_translation(
+                                    self.context['directory'] / 'gpu-stage-fifo', self.directory / 'mt-wake.json'))
                             samples = np.frombuffer(pcm, '<i2').astype(np.float32) / 32768
                             source.seek(0, 2)
                             source.write(samples.astype('<f4').tobytes())
@@ -160,4 +166,8 @@ class LiveSession(FileSession):
             await asyncio.gather(*(task for task in (sender, receiver) if task is not None), return_exceptions=True)
             if fifo:
                 await fifo.close()
-            await sink.close()
+            try:
+                if translation_wake is not None:
+                    await asyncio.shield(translation_wake)
+            finally:
+                await sink.close()
