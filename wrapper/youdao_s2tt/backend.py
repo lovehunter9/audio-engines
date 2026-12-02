@@ -186,6 +186,8 @@ class Backend:
                         value = json.loads(await asyncio.wait_for(socket.recv(),900))
                         kind = value.get('type')
                         if kind=='error': raise RuntimeError(str(value))
+                        if kind=='speech_activity':
+                            await emit({**value, 'type':'progress', 'stage':'speech_activity'})
                         if kind=='translation':
                             parts.append(value['text'])
                             joined = join_translation_segments(parts,direction)

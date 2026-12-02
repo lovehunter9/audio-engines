@@ -153,6 +153,10 @@ class Backend:
             async def consume(event):
                 nonlocal text, terminal, first_text
                 kind = event.get('event')
+                if kind == 'chunk':
+                    observed = engine.activity.observation(event)
+                    if observed is not None:
+                        await emit({'type': 'progress', 'stage': 'speech_activity', **observed})
                 if kind == 'error':
                     raise RuntimeError(str(event))
                 if kind == 'done':
@@ -168,6 +172,8 @@ class Backend:
                         'recovery': event.get('recovery'), 'has_text': bool(event.get('text'))})
             try:
                 await engine.prepare()
+                from .voice_activity import ObservedActivity
+                engine.activity = ObservedActivity(engine.activity)
                 async for pcm in chunks:
                     if not owned:
                         if self.lock.locked():
