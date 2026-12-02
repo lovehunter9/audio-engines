@@ -52,15 +52,17 @@ def build_app(factory=None, family="tencent"):
     app = FastAPI(title=('Confucius4' if is_youdao else 'Hy-SimulMT')+' realtime speech translation to text', lifespan=lifespan)
     def ready():
         return bool(state['backend'] and not state['fault'] and state['backend'].is_ready())
+    def health_error():
+        return state['fault'] or getattr(state['backend'], 'health_error', None)
     def available():
         if not ready():
-            raise HTTPException(503, state['fault'] or 'Translator is loading')
+            raise HTTPException(503, health_error() or 'Translator is loading')
     def direction(value):
         if value not in ('zh2en', 'en2zh'):
             raise ValueError('direction must be zh2en or en2zh')
         return value
     register(app, model_name=model, module=family+'_s2tt', served=['audio_s2s'],
-             is_ready=ready, error=lambda: state['fault'], task_api=True,
+             is_ready=ready, error=health_error, task_api=True,
              repo='youdao/Confucius4-T3PO-GGUF' if is_youdao else 'tencent/Hy-SimulMT-30B-A3B-GGUF', model_format='gguf', quantization='Q5_K_M' if is_youdao else 'Q4_K_M')
     mount_metrics(app, nvml_fallback=True, torch_probe=False)
 
@@ -70,6 +72,7 @@ def build_app(factory=None, family="tencent"):
         if request.url.path == '/v1/models':
             response.headers['x-s2st-source-gated-prepare'] = '1'
             response.headers['x-s2st-session-active'] = str(int(bool(state['backend'] and state['backend'].lock.locked())))
+            response.headers['x-s2st-recovering'] = str(int(bool(getattr(state['backend'], 'health_error', None))))
         return response
 
     async def finished(chunks, selected, emit, context=None, transport='http'):

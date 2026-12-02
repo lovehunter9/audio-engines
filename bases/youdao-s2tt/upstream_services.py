@@ -61,14 +61,16 @@ async def upstream_services(options, out, state, save, common_env):
         snapshots.append({'stage': stage, 'GPU_used_bytes': memory.used, 'GPU_total_bytes': memory.total, 'processes': [{'pid': row.pid, 'used_bytes': row.usedGpuMemory} for row in pynvml.nvmlDeviceGetComputeRunningProcesses(handle)]})
         (out / 'resource-stages.json').write_text(json.dumps(snapshots, indent=2) + '\n')
 
-    async def ready(name, port, path):
+    async def ready(name, port, path, log_offset=0):
         deadline = time.monotonic() + 600
         while True:
             exited = [key for key, process in processes.items() if process.poll() is not None]
             if exited:
                 raise RuntimeError('Service exited during startup: ' + ','.join(exited))
             if name == 'asr':
-                text = (out / 'asr.log').read_text(errors='replace')
+                with (out / 'asr.log').open('rb') as stream:
+                    stream.seek(log_offset)
+                    text = stream.read().decode(errors='replace')
                 if 'ASR model warmup complete' not in text or 'model initialization complete.' not in text:
                     if time.monotonic() > deadline:
                         raise TimeoutError('ASR startup/warmup timeout')
@@ -101,12 +103,24 @@ async def upstream_services(options, out, state, save, common_env):
             state.update(state='starting_youdao_' + name)
             save()
             logs[name] = (out / (name + '.log')).open('w')
-            processes[name] = subprocess.Popen(commands[name], env=environment, cwd=out, stdout=logs[name], stderr=subprocess.STDOUT)
+            processes[name] = subprocess.Popen(commands[name], env=environment, cwd=out, stdout=logs[name], stderr=subprocess.STDOUT, start_new_session=(name == 'asr'))
             await ready(name, port, path)
             snapshot(name + '_ready')
         state.update(state='Youdao_ready_ASR_session_sleep_and_MT_idle_release_enabled', resources=snapshots, results=[])
         save()
-        yield dict(state=state, commands=commands, processes=processes, app_env=app_env)
+        async def restart_asr():
+            from wrapper.youdao_s2tt.recovery import stop_asr_group
+            state.update(state='recovering_youdao_ASR')
+            save()
+            await asyncio.to_thread(stop_asr_group, processes['asr'])
+            logs['asr'].flush()
+            offset = (out / 'asr.log').stat().st_size
+            processes['asr'] = subprocess.Popen(commands['asr'], env=asr_env, cwd=out,
+                stdout=logs['asr'], stderr=subprocess.STDOUT, start_new_session=True)
+            await ready('asr', 25321, None, offset)
+            state.update(state='Youdao_ready_ASR_recovered')
+            save()
+        yield dict(state=state, commands=commands, processes=processes, app_env=app_env, restart_asr=restart_asr)
     finally:
         observing.cancel()
         try:
@@ -114,6 +128,9 @@ async def upstream_services(options, out, state, save, common_env):
         except asyncio.CancelledError:
             pass
         observer.save()
+        if 'asr' in processes:
+            from wrapper.youdao_s2tt.recovery import stop_asr_group
+            await asyncio.to_thread(stop_asr_group, processes.pop('asr'))
         for process in reversed(list(processes.values())):
             if process.poll() is None:
                 process.terminate()

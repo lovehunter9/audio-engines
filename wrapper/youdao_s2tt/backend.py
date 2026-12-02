@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from wrapper.tencent_s2tt.backend import alias, ROOT
 from wrapper.tencent_s2tt.resources import Resources
 from .worker_health import WorkerHealth
+from .recovery import monitor_asr
 
 PACKAGE = Path('/opt/audio-locked')
 
@@ -23,6 +24,9 @@ class Backend:
         self.stack = AsyncExitStack()
         self.services = None
         self.worker_health = None
+        self.health_error = None
+        self.recovery_attempts = 0
+        self.monitor = None
 
     async def start(self):
         from wrapper.contract import EngineArgs
@@ -60,6 +64,7 @@ class Backend:
         self.resources.native_log = self.directory/'mt.log'
         self.worker_health = WorkerHealth.capture(self.services['processes']['asr'].pid)
         self.ready = True
+        self.monitor = asyncio.create_task(monitor_asr(self))
 
     def is_ready(self):
         return bool(self.ready and self.services and self.worker_health and self.worker_health.alive()
@@ -142,4 +147,7 @@ class Backend:
 
     async def close(self):
         self.ready = False
+        if self.monitor:
+            self.monitor.cancel()
+            await asyncio.gather(self.monitor, return_exceptions=True)
         await self.stack.aclose()
