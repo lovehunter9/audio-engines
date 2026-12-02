@@ -27,6 +27,7 @@ class Backend:
         self.health_error = None
         self.recovery_attempts = 0
         self.monitor = None
+        self.preparations = {}
 
     async def start(self):
         from wrapper.contract import EngineArgs
@@ -64,6 +65,8 @@ class Backend:
         self.resources.native_log = self.directory/'mt.log'
         self.worker_health = WorkerHealth.capture(self.services['processes']['asr'].pid)
         self.resources.worker_pids = tuple(int(pid) for pid in self.worker_health.identities)
+        lease = await self.prepare('zh2en')
+        await self.release_preparation(lease)
         self.ready = True
         self.monitor = asyncio.create_task(monitor_asr(self))
 
@@ -71,7 +74,64 @@ class Backend:
         return bool(self.ready and self.services and self.worker_health and self.worker_health.alive()
                     and all(p.poll() is None for p in self.services['processes'].values()))
 
-    async def translate(self, chunks, direction, emit, context=None, transport='ws'):
+    async def prepare(self, direction):
+        import httpx
+        from r6_gpu_queue import async_stage
+        if self.lock.locked():
+            raise RuntimeError('Translator is busy')
+        async with self.lock:
+            started = time.monotonic()
+            try:
+                async with httpx.AsyncClient(timeout=180, trust_env=False) as client:
+                    async with async_stage('t3po', self.directory/'gpu-stage-fifo', shared=True):
+                        response = await client.post('http://127.0.0.1:25320/completion', json={
+                            'prompt': 'Translate to English: 你好。' if direction == 'zh2en' else '翻译成中文：Hello.',
+                            'n_predict': 1, 'cache_prompt': False, 'id_slot': 0, 'stream': False})
+                        response.raise_for_status()
+                    response = await client.post('http://127.0.0.1:25321/internal/s2tt-prepare',
+                        json={'action': 'prepare', 'direction': direction})
+                    response.raise_for_status()
+                    if response.json().get('state') != 'warm':
+                        raise RuntimeError('ASR preparation was not acknowledged')
+                lease = str(time.time_ns())
+                self.preparations[lease] = asyncio.create_task(self._keep_prepared())
+                receipt = {'state': 'warm', 'lease': lease, 'seconds': time.monotonic()-started,
+                    'isolated_context_discarded': True, 'synthetic_source_forwarded': False}
+                with (self.directory/'warmup.jsonl').open('a') as stream:
+                    stream.write(json.dumps(receipt)+'\n')
+                return receipt
+            except BaseException:
+                await self._release_idle_asr()
+                raise
+
+    async def _keep_prepared(self):
+        import httpx
+        try:
+            async with httpx.AsyncClient(timeout=180, trust_env=False) as client:
+                while True:
+                    await asyncio.sleep(3)
+                    response = await client.get('http://127.0.0.1:25320/slots')
+                    response.raise_for_status()
+        except Exception:
+            pass
+
+    async def _release_idle_asr(self):
+        import httpx
+        async with httpx.AsyncClient(timeout=180, trust_env=False) as client:
+            response = await client.post('http://127.0.0.1:25321/internal/s2tt-prepare', json={'action': 'release'})
+            if response.status_code != 409:
+                response.raise_for_status()
+
+    async def release_preparation(self, receipt):
+        task = self.preparations.pop(receipt['lease'], None)
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        if not self.preparations and not self.lock.locked():
+            async with self.lock:
+                await self._release_idle_asr()
+
+    async def translate(self, chunks, direction, emit, context=None, transport='ws', prepared=False):
         import websockets
         from inference.translation import join_translation_segments
         started = time.monotonic()
@@ -82,9 +142,12 @@ class Backend:
         first_text = None
         active = 0.
         tasks = []
+        lease = None
         from early_mt_wake import prepare_native_translation
         wake = asyncio.create_task(prepare_native_translation(self.directory/'gpu-stage-fifo',self.directory/('prepare-'+str(time.time_ns())+'.json')))
         try:
+            if not prepared:
+                lease = await self.prepare(direction)
             iterator = chunks.__aiter__()
             try:
                 first = await anext(iterator)
@@ -145,9 +208,15 @@ class Backend:
             await asyncio.gather(*tasks,return_exceptions=True)
             if owned: self.lock.release()
             await asyncio.shield(wake)
+            if lease:
+                await self.release_preparation(lease)
 
     async def close(self):
         self.ready = False
+        for task in self.preparations.values():
+            task.cancel()
+        await asyncio.gather(*self.preparations.values(), return_exceptions=True)
+        self.preparations.clear()
         if self.monitor:
             self.monitor.cancel()
             await asyncio.gather(self.monitor, return_exceptions=True)

@@ -100,6 +100,8 @@ class Backend:
         shim = SimpleNamespace(session_settings=session_settings, VLLMSession=translation.VLLMSession)
         install_initial_policy(shim, settings)
         self.settings, self.factory = settings, shim
+        for direction in ('zh2en', 'en2zh'):
+            await self.prepare(direction)
         self.ready = True
         (self.directory/'profile.json').write_text(json.dumps({
             'main_task': 'speech_to_text_translation', 'TTS_loaded': False,
@@ -109,10 +111,39 @@ class Backend:
     def is_ready(self):
         return self.ready and not self.fault and self.pool.process.returncode is None
 
-    async def translate(self, chunks, direction, emit, context=None, transport='ws'):
+    async def prepare(self, direction):
+        from .warmup import waveform
+        import shutil
+        if self.lock.locked():
+            raise RuntimeError('Translator is busy')
+        async with self.lock:
+            started = time.monotonic()
+            selected = dataclasses.replace(self.factory.session_settings(self.settings, True, None,
+                'target_only', transport='ws'), max_tokens=1, reset_on_max_tokens=True)
+            engine = self.factory.VLLMSession(selected.models['target_only'], selected, 'target_only',
+                'zh-en' if direction == 'zh2en' else 'en-zh')
+            try:
+                await engine.prepare()
+                await engine.api.generate([engine.user_turn(waveform(1.6))], max_tokens=1, target_only=True)
+            finally:
+                await engine.close()
+                await self.pool.reset()
+                shutil.rmtree(engine.api.directory.parent)
+            receipt = {'state': 'warm', 'seconds': time.monotonic()-started, 'pid': self.pool.process.pid,
+                'isolated_context_cleared': True, 'synthetic_source_forwarded': False}
+            with (self.directory/'warmup.jsonl').open('a') as stream:
+                stream.write(json.dumps(receipt)+'\n')
+            return receipt
+
+    async def release_preparation(self, receipt):
+        pass
+
+    async def translate(self, chunks, direction, emit, context=None, transport='ws', prepared=False):
         import numpy as np
         owned = False
         try:
+            if not prepared:
+                await self.prepare(direction)
             selected = self.factory.session_settings(self.settings, True, None, 'target_only', transport=transport)
             engine = self.factory.VLLMSession(selected.models['target_only'], selected, 'target_only',
                 'zh-en' if direction == 'zh2en' else 'en-zh')

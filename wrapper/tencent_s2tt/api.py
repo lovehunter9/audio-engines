@@ -71,13 +71,14 @@ def build_app(factory=None, family="tencent"):
         response = await call_next(request)
         if request.url.path == '/v1/models':
             response.headers['x-s2st-source-gated-prepare'] = '1'
+            response.headers['x-s2st-session-warmup'] = '1'
             response.headers['x-s2st-session-active'] = str(int(bool(state['backend'] and state['backend'].lock.locked())))
             response.headers['x-s2st-recovering'] = str(int(bool(getattr(state['backend'], 'health_error', None))))
         return response
 
-    async def finished(chunks, selected, emit, context=None, transport='http'):
+    async def finished(chunks, selected, emit, context=None, transport='http', prepared=False):
         backend = state['backend']
-        result = await backend.translate(chunks, selected, emit, context, transport)
+        result = await backend.translate(chunks, selected, emit, context, transport, prepared=prepared)
         done = {'type': 'done', 'translation': result['translation'],
                 'source_samples': result['source_samples'], 'output_type': 'text', 'result': result}
         await emit(done)
@@ -144,7 +145,9 @@ def build_app(factory=None, family="tencent"):
     async def live(socket: WebSocket):
         await socket.accept()
         queue = asyncio.Queue(maxsize=64)
-        worker = monitor = receiving = None
+        worker = monitor = receiving = preparing = None
+        preparation = None
+        pending = []
         closed = False
         async def emit(event):
             if not closed:
@@ -165,29 +168,57 @@ def build_app(factory=None, family="tencent"):
             selected = direction(init.get('direction', 'zh2en'))
             if init.get('sample_rate', 16000) != 16000 or init.get('format', 'pcm_s16le') != 'pcm_s16le':
                 raise ValueError('Live input requires mono PCM16 at 16000Hz')
-            await emit({'type': 'ready', 'sample_rate': 16000, 'format': 'pcm_s16le', 'output_type': 'text'})
-            worker = asyncio.create_task(finished(chunks(), selected, emit, transport='ws'))
+            preparing = asyncio.create_task(state['backend'].prepare(selected))
+            while not preparing.done():
+                receiving = asyncio.create_task(socket.receive())
+                done, _ = await asyncio.wait((receiving, preparing), return_when=asyncio.FIRST_COMPLETED)
+                if receiving in done:
+                    packet = receiving.result()
+                    if packet['type'] == 'websocket.disconnect':
+                        return
+                    if len(pending) >= 64:
+                        raise ValueError('Input arrived before preparation and exceeded the queue limit')
+                    pending.append(packet)
+                else:
+                    receiving.cancel()
+                    await asyncio.gather(receiving, return_exceptions=True)
+                receiving = None
+            preparation = await preparing
+            await emit({'type': 'ready', 'sample_rate': 16000, 'format': 'pcm_s16le', 'output_type': 'text',
+                'warmup_complete': True, 'preparation_seconds': preparation['seconds']})
             monitor = asyncio.create_task(resources())
             while True:
-                receiving = asyncio.create_task(socket.receive())
-                done, _ = await asyncio.wait((receiving, worker), return_when=asyncio.FIRST_COMPLETED)
-                if worker in done:
-                    await worker
-                    break
-                packet = receiving.result()
+                if pending:
+                    packet = pending.pop(0)
+                else:
+                    receiving = asyncio.create_task(socket.receive())
+                    if worker:
+                        done, _ = await asyncio.wait((receiving, worker), return_when=asyncio.FIRST_COMPLETED)
+                        if worker in done:
+                            await worker
+                            break
+                    packet = await receiving
                 if packet['type'] == 'websocket.disconnect':
                     break
                 if packet.get('bytes') is not None:
                     pcm = packet['bytes']
                     if not pcm or len(pcm) % 2:
                         raise ValueError('Expected nonempty mono PCM16 bytes')
+                    if worker is None:
+                        worker = asyncio.create_task(finished(chunks(), selected, emit, transport='ws', prepared=True))
                     await queue.put(pcm)
-                elif json.loads(packet.get('text') or '{}') == {'type': 'end'}:
-                    await queue.put(None)
-                    await worker
-                    break
                 else:
-                    raise ValueError('Expected PCM bytes or one end record')
+                    value = json.loads(packet.get('text') or '{}')
+                    if value.get('type') == 'direction' and worker is None:
+                        selected = direction(value.get('direction'))
+                    elif value == {'type': 'end'}:
+                        if worker is None:
+                            worker = asyncio.create_task(finished(chunks(), selected, emit, transport='ws', prepared=True))
+                        await queue.put(None)
+                        await worker
+                        break
+                    else:
+                        raise ValueError('Expected PCM bytes, initial direction or one end record')
         except WebSocketDisconnect:
             pass
         except asyncio.CancelledError:
@@ -202,10 +233,14 @@ def build_app(factory=None, family="tencent"):
         finally:
             closed = True
             with CancelScope(shield=True):
-                for task in (worker, monitor, receiving):
+                for task in (worker, monitor, receiving, preparing):
                     if task:
                         task.cancel()
-                await asyncio.gather(*(task for task in (worker, monitor, receiving) if task), return_exceptions=True)
+                await asyncio.gather(*(task for task in (worker, monitor, receiving, preparing) if task), return_exceptions=True)
+                if preparation is None and preparing and not preparing.cancelled() and preparing.exception() is None:
+                    preparation = preparing.result()
+                if preparation is not None:
+                    await state['backend'].release_preparation(preparation)
                 try:
                     await socket.close()
                 except (RuntimeError, WebSocketDisconnect, asyncio.CancelledError):
