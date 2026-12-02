@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from wrapper.tencent_s2tt.backend import alias, ROOT
 from wrapper.tencent_s2tt.resources import Resources
+from .worker_health import WorkerHealth
 
 PACKAGE = Path('/opt/audio-locked')
 
@@ -21,6 +22,7 @@ class Backend:
         self.ready = False
         self.stack = AsyncExitStack()
         self.services = None
+        self.worker_health = None
 
     async def start(self):
         from wrapper.contract import EngineArgs
@@ -56,10 +58,12 @@ class Backend:
         self.services = await self.stack.enter_async_context(upstream_services(options,self.directory,state,save,dict(os.environ)))
         self.resources.native_pid = self.services['processes']['mt'].pid
         self.resources.native_log = self.directory/'mt.log'
+        self.worker_health = WorkerHealth.capture(self.services['processes']['asr'].pid)
         self.ready = True
 
     def is_ready(self):
-        return bool(self.ready and self.services and all(p.poll() is None for p in self.services['processes'].values()))
+        return bool(self.ready and self.services and self.worker_health and self.worker_health.alive()
+                    and all(p.poll() is None for p in self.services['processes'].values()))
 
     async def translate(self, chunks, direction, emit, context=None, transport='ws'):
         import websockets
