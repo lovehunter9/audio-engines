@@ -3,7 +3,7 @@ FROM ${SOURCE_IMAGE}
 ARG VERSION=dev
 ARG COMMIT=unknown
 USER root
-RUN cp -a /app/wrapper/s2st/gpu-client /opt/youdao-s2tt-gpu-client && rm -rf /app/wrapper /opt/audio-locked/ming-native /opt/audio-locked/common/frozen_s2st /opt/venvs/ming-overlay && find /opt/audio-locked -iname '*ming*' -type f -delete && rm -f /opt/venvs/frontend/lib/python3.12/site-packages/locked-s2st.pth
+RUN cp -aL /opt/audio-locked /opt/youdao-text-runtime && cp -aL /app/wrapper/s2st/gpu-client /opt/youdao-s2tt-gpu-client && rm -rf /app/wrapper /opt/audio-locked && mv /opt/youdao-text-runtime /opt/audio-locked && rm -rf /opt/audio-locked/ming-native /opt/audio-locked/common/frozen_s2st /opt/venvs/ming-overlay && rm -f /opt/audio-locked/common/frozen_ming_sink.py /opt/audio-locked/common/ming_independent_fragment_worker.py /opt/audio-locked/common/warm_frozen_ming.py /opt/audio-locked/youdao/ming_services.py && rm -f /opt/venvs/frontend/lib/python3.12/site-packages/locked-s2st.pth
 COPY wrapper /app/wrapper
 COPY bases/youdao-s2tt/upstream_services.py /opt/audio-locked/youdao/upstream_services.py
 RUN mkdir -p /app/wrapper/s2st && ln -s /opt/youdao-s2tt-gpu-client /app/wrapper/s2st/gpu-client
