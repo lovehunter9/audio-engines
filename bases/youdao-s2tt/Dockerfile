@@ -7,6 +7,8 @@ RUN cp -aL /opt/audio-locked /opt/youdao-text-runtime && cp -aL /app/wrapper/s2s
 COPY wrapper /app/wrapper
 COPY bases/youdao-s2tt/upstream_services.py /opt/audio-locked/youdao/upstream_services.py
 COPY bases/youdao-s2tt/validate_runtime.py /opt/validate-youdao-text.py
+COPY bases/youdao-s2tt/patch_vllm_sleep.py /opt/patch-vllm-sleep.py
+RUN /opt/venvs/frontend/bin/python /opt/patch-vllm-sleep.py /opt/venvs/youdao-asr/lib/python3.12/site-packages
 RUN /opt/venvs/frontend/bin/python /opt/validate-youdao-text.py
 RUN mkdir -p /app/wrapper/s2st && ln -s /opt/youdao-s2tt-gpu-client /app/wrapper/s2st/gpu-client
 ENV AUDIO_BASE=youdao-s2tt PYTHONPATH=/app PYTHONUNBUFFERED=1 ENGINE_PORT=8000
