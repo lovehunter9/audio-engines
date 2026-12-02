@@ -20,7 +20,7 @@ class Resources:
             return self.cached
         self.sample_number += 1
         value = {'sampled_monotonic': now, 'sampled_unix_ms': round(time.time()*1000),
-                 'sample_number': self.sample_number, 'device_scope': 'shared_device',
+                 'sample_number': self.sample_number, 'device_scope': 'driver_visible_device', 'device_scope_note': 'Container driver accounting may be virtualized; not exclusive physical residency',
                  'model_buffer_scope': 'native_cuda_buffers_excludes_driver_context'}
         if self.native_log and Path(self.native_log).is_file():
             buffers = {}
