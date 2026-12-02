@@ -32,6 +32,8 @@ class NativePool:
         self.sequence=0
         self.tokenizer=None
         self.features=None
+        self.context_positions=[0,0]
+        self.context_capacity=None
         self.events=(self.directory/'rpc.jsonl').open('w',buffering=1)
 
     async def start(self):
@@ -40,6 +42,8 @@ class NativePool:
         env.update(json.loads((self.root/'results/runtime-env.json').read_text()))
         from gpu_handoff import child_environment
         env = child_environment(env)
+        from wrapper.tencent_s2tt.allocator_metrics import observed_environment
+        env = observed_environment(env)
         env['GGML_CUDA_DISABLE_GRAPHS'] = '1'
         env['CUDA_MODULE_LOADING'] = 'EAGER'
         for key in list(env):
@@ -79,6 +83,7 @@ class NativePool:
         if not ready:raise RuntimeError('Native backend exited before ready')
         data=json.loads(ready)
         if not data.get('ready'):raise RuntimeError(str(data))
+        self.context_capacity=data.get('unified_context')
         self.events.write(json.dumps({'ready':data})+'\n')
         model_root=Path('/home/olares/s2st-original-check-20261123/models/Hy-SimulMT-30B-A3B')
         generation=json.loads((model_root/'generation_config.json').read_text())
@@ -148,13 +153,24 @@ class NativePool:
             try:
                 raw=await asyncio.shield(pending)
             except asyncio.CancelledError:
+                self.context_positions[value.get('sequence',0)]=None
                 await pending
                 raise
             if not raw:raise RuntimeError('Native backend closed during request')
             result=json.loads(raw)
+            if value.get('operation') == 'reset' and result.get('reset'):
+                self.context_positions[value.get('sequence',0)]=0
+            elif 'prompt_tokens' in result and 'completion_tokens' in result:
+                self.context_positions[result.get('sequence',0)]=result['prompt_tokens']+result['completion_tokens']
             self.events.write(json.dumps({'response':self.sequence,'value':result,'queue_wait_seconds':started_at-queued_at,'elapsed_seconds':time.monotonic()-started_at},ensure_ascii=False)+'\n')
             if 'error' in result:raise RuntimeError(result['error'])
             return result
+
+    def cache_usage(self):
+        if self.context_capacity is None or any(n is None for n in self.context_positions):
+            return {}
+        return {'context_tokens_used':sum(self.context_positions), 'context_capacity_tokens':self.context_capacity,
+                'context_scope':'Verified native token positions across two unified KV sequences; not byte estimates'}
 
     async def reset(self):
         for sequence in [0,1]:

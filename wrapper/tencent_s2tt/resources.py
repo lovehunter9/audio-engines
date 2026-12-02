@@ -1,7 +1,7 @@
 """Read GPU statistics without creating a CUDA context."""
 import os
+import json
 from pathlib import Path
-import re
 import time
 
 
@@ -13,23 +13,46 @@ class Resources:
         self.cached_at = 0
         self.device_peak = 0
         self.sample_number = 0
+        self.cache_reader = None
+        self.worker_pids = ()
+
+    def cache_usage(self):
+        try:
+            return self.cache_reader() if self.cache_reader else {}
+        except Exception:
+            return {}
+
+    @staticmethod
+    def owned_snapshot(path, pid, producer):
+        try:
+            value = json.loads(path.read_text())
+            if value.get('pid') == pid and value.get('producer') == producer:
+                keys = ('gpu_buffer_bytes',) if producer == 'ggml_backend_allocator' else ('cumem_mapped_bytes','torch_reserved_bytes')
+                if all(type(value.get(key)) is int and value[key] >= 0 for key in keys):
+                    return value
+        except (OSError, ValueError):
+            pass
+        return None
 
     def sample(self):
         now = time.monotonic()
         if now-self.cached_at < 2:
-            return self.cached
+            return dict(self.cached, **self.cache_usage())
         self.sample_number += 1
         value = {'sampled_monotonic': now, 'sampled_unix_ms': round(time.time()*1000),
                  'sample_number': self.sample_number, 'device_scope': 'driver_visible_device', 'device_scope_note': 'Container driver accounting may be virtualized; not exclusive physical residency',
-                 'model_buffer_scope': 'native_cuda_buffers_excludes_driver_context'}
-        if self.native_log and Path(self.native_log).is_file():
-            buffers = {}
-            for line in Path(self.native_log).read_text(errors='replace').splitlines():
-                match = re.search(r'(CUDA\d+)\s+(.+?)\s+buffer size\s*=\s*([\d.]+)\s*MiB', line)
-                if match:
-                    buffers[match[1]+' '+match[2].strip()] = round(float(match[3])*1024**2)
-            if buffers:
-                value.update(model_buffer_bytes=sum(buffers.values()), model_buffers=buffers)
+                 'model_buffer_scope': 'Owned GGML CUDA buffers; excludes CUDA context and non-GGML workspace; not physical residency'}
+        if self.native_log:
+            native = self.owned_snapshot(Path(str(self.native_log)+'.buffers.json'), self.native_pid, 'ggml_backend_allocator')
+            if native and native.get('complete'):
+                value.update(model_buffer_bytes=native['gpu_buffer_bytes'], native_allocator=native)
+            workers = [self.owned_snapshot(Path(self.native_log).parent/f'asr.log.worker-{pid}.json', pid, 'vllm_worker_allocator') for pid in self.worker_pids]
+            workers = [item for item in workers if item]
+            if workers:
+                value['ASR_worker_allocators'] = workers
+                value['ASR_cumem_mapped_bytes'] = sum(item['cumem_mapped_bytes'] for item in workers)
+                value['ASR_torch_reserved_bytes'] = sum(item['torch_reserved_bytes'] for item in workers)
+                value['ASR_memory_scope'] = 'CuMem and Torch overlap; do not sum. Owned worker allocation, not physical residency.'
         try:
             import pynvml
             pynvml.nvmlInit()
@@ -56,4 +79,4 @@ class Resources:
         except Exception as error:
             value['device_unavailable'] = type(error).__name__
         self.cached, self.cached_at = value, now
-        return value
+        return dict(value, **self.cache_usage())

@@ -9,6 +9,10 @@ COPY bases/youdao-s2tt/upstream_services.py /opt/audio-locked/youdao/upstream_se
 COPY bases/youdao-s2tt/validate_runtime.py /opt/validate-youdao-text.py
 COPY bases/youdao-s2tt/patch_vllm_sleep.py /opt/patch-vllm-sleep.py
 RUN /opt/venvs/frontend/bin/python /opt/patch-vllm-sleep.py /opt/venvs/youdao-asr/lib/python3.12/site-packages
+COPY bases/tencent-s2tt/ggml_allocations.c bases/tencent-s2tt/verify_allocator_probe.py /opt/allocator-probe/
+RUN /opt/venvs/frontend/bin/python /opt/allocator-probe/verify_allocator_probe.py --output /opt/ggml-allocations.so && rm -rf /opt/allocator-probe
+COPY bases/youdao-s2tt/worker_memory.py bases/youdao-s2tt/patch_worker_memory.py /opt/worker-probe/
+RUN /opt/venvs/frontend/bin/python /opt/worker-probe/patch_worker_memory.py /opt/venvs/youdao-asr/lib/python3.12/site-packages && rm -rf /opt/worker-probe
 RUN /opt/venvs/frontend/bin/python /opt/validate-youdao-text.py
 RUN mkdir -p /app/wrapper/s2st && ln -s /opt/youdao-s2tt-gpu-client /app/wrapper/s2st/gpu-client
 ENV AUDIO_BASE=youdao-s2tt PYTHONPATH=/app PYTHONUNBUFFERED=1 ENGINE_PORT=8000

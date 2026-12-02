@@ -63,6 +63,7 @@ class Backend:
         self.resources.native_pid = self.services['processes']['mt'].pid
         self.resources.native_log = self.directory/'mt.log'
         self.worker_health = WorkerHealth.capture(self.services['processes']['asr'].pid)
+        self.resources.worker_pids = tuple(int(pid) for pid in self.worker_health.identities)
         self.ready = True
         self.monitor = asyncio.create_task(monitor_asr(self))
 

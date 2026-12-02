@@ -46,6 +46,8 @@ async def upstream_services(options, out, state, save, common_env):
         commands['mt'] += ['-ctk', 'q8_0', '-ctv', 'q8_0']
     from youdao_gpu_client import frontend_environment
     mt_env = frontend_environment(mt_env)
+    from wrapper.tencent_s2tt.allocator_metrics import observed_environment
+    mt_env = observed_environment(mt_env)
     asr_env = frontend_environment(asr_env)
     (out / 'youdao-configuration.json').write_text(json.dumps({'commands': commands, 'app_selected_environment': {key: app_env[key] for key in ['ASR_RECV_TIMEOUT_SECONDS', 'LATENCY_MODE', 'MAX_ACTIVE_SESSIONS', 'TRANSLATION_BACKEND', 'VLLM_MODEL']}, 'profile_name': '完锁适配版' if options.asr_allocation == 'bounded' else '完锁版', 'native_KV_precision': options.kv, 'native_context_tokens': options.t3po_context, 'context_shift': False, 'ASR_GPU_cache_fraction': float(asr_env['S2ST_R2T2_GPU_MEMORY_UTILIZATION']), 'ASR_session_idle_sleep_level': 1, 'MT_idle_sleep_seconds': 10, 'ASR_original_context_preserved': options.asr_allocation != 'bounded', 'ASR_original_generation_preserved': True, 'ASR_allocation': options.asr_allocation, 'ASR_allocation_changes': {'max_num_seqs': 1, 'max_num_batched_tokens': 512, **({'max_model_len': 8192} if options.asr_allocation == 'bounded' else {})} if options.asr_allocation in ['single', 'bounded'] else {}, 'TTS_loaded': False, 'source_and_inference_policy_changes': []}, indent=2) + '\n')
     processes = {}

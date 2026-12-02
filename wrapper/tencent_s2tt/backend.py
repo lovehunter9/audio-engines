@@ -80,6 +80,7 @@ class Backend:
         await self.pool.start()
         self.resources.native_pid = self.pool.process.pid
         self.resources.native_log = self.directory/'native/backend.log'
+        self.resources.cache_reader = self.pool.cache_usage
         pool, directory = self.pool, self.directory
         class API(NativeAPI):
             def __init__(self, model, selected, mode, direction, http=None):

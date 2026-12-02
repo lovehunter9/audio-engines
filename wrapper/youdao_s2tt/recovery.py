@@ -47,6 +47,8 @@ async def monitor_asr(backend, capture=WorkerHealth.capture, pause=asyncio.sleep
                 backend.worker_health = capture(backend.services['processes']['asr'].pid)
                 if not backend.worker_health.alive():
                     raise RuntimeError('New ASR EngineCore exited before recovery completed')
+                if hasattr(backend, 'resources'):
+                    backend.resources.worker_pids = tuple(int(pid) for pid in backend.worker_health.identities)
             except asyncio.CancelledError:
                 raise
             except Exception:
