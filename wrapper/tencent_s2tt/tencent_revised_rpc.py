@@ -19,7 +19,10 @@ MEDIA='<__media__>'
 
 
 class NativePool:
-    def __init__(self, root, directory, binary=None, english_target_mask=False):
+    def __init__(self, root, directory, binary=None, english_target_mask=False, n_cpu_moe=0):
+        if type(n_cpu_moe) is not int or not 0 <= n_cpu_moe <= 48:
+            raise ValueError("--n-cpu-moe must be an integer between 0 and 48")
+        self.n_cpu_moe=n_cpu_moe
         self.root=Path(root)
         self.directory=Path(directory)
         self.directory.mkdir(parents=True,exist_ok=False)
@@ -35,6 +38,16 @@ class NativePool:
         self.context_positions=[0,0]
         self.context_capacity=None
         self.events=(self.directory/'rpc.jsonl').open('w',buffering=1)
+
+    def native_command(self):
+        command=[str(self.binary),'-m',str(self.root/'models/Hy-SimulMT-30B-A3B-Q4_K_M.gguf'),
+                 '-c','12288','-ngl','999','--temp','0','--seed','42','-fa','on',
+                 '-t','12','-b','256','-ub','128','-ctk','q8_0','-ctv','q8_0',
+                 '--top-k','0','--top-p','1','--min-p','0',
+                 '--override-tensor','token_embd.weight=CUDA0']
+        if self.n_cpu_moe:
+            command += ["--n-cpu-moe", str(self.n_cpu_moe)]
+        return command
 
     async def start(self):
         env=os.environ.copy()
@@ -55,13 +68,10 @@ class NativePool:
         read_fd,write_fd=os.pipe()
         env.update(S2ST_NATIVE_RPC='1',S2ST_RPC_OUTPUT_FD=str(write_fd),
                    LD_LIBRARY_PATH=str(self.binary.parent)+':'+str(self.root/'sources/llama.cpp/build/bin')+':'+env.get('LD_LIBRARY_PATH',''))
-        command=[str(self.binary),'-m',str(self.root/'models/Hy-SimulMT-30B-A3B-Q4_K_M.gguf'),
-                 '-c','12288','-ngl','999','--temp','0','--seed','42','-fa','on',
-                 '-t','12','-b','256','-ub','128','-ctk','q8_0','-ctv','q8_0',
-                 '--top-k','0','--top-p','1','--min-p','0',
-                 '--override-tensor','token_embd.weight=CUDA0']
+        command=self.native_command()
         (self.directory/'configuration.json').write_text(json.dumps({'command':command,
             'binary_sha256':hashlib.sha256(self.binary.read_bytes()).hexdigest(),
+            'placement':{'n_cpu_moe':self.n_cpu_moe,'scope':'expert weights only; unchanged model precision and context'},
             'weights':'Official Q4_K_M unchanged; unified12288KV capacity; q8KV retained from24GB feasibility','frontend':'Unmodified installed SimulInfer VLLMSession and budget.render',
             'backend_adaptations':['Internal JSON pipe only','Two unified CUDA KV sequences with one shared model',
                                    'Official ST whole-utterance audio item feature extraction',

@@ -10,9 +10,6 @@ COPY bases/youdao-s2tt/validate_runtime.py /opt/validate-youdao-text.py
 COPY bases/youdao-s2tt/session_prepare.py /opt/audio-locked/youdao/session_prepare.py
 COPY bases/youdao-s2tt/patch_session_prepare.py /opt/patch-session-prepare.py
 RUN /opt/venvs/frontend/bin/python /opt/patch-session-prepare.py /opt/audio-locked/youdao/r2t2_ws_capacity.py
-COPY bases/youdao-s2tt/speech_timing.py /opt/audio-locked/youdao/speech_timing.py
-COPY bases/youdao-s2tt/patch_speech_timing.py /opt/patch-speech-timing.py
-RUN /opt/venvs/frontend/bin/python /opt/patch-speech-timing.py /opt/audio-locked/youdao
 COPY bases/youdao-s2tt/patch_vllm_sleep.py /opt/patch-vllm-sleep.py
 RUN /opt/venvs/frontend/bin/python /opt/patch-vllm-sleep.py /opt/venvs/youdao-asr/lib/python3.12/site-packages
 COPY bases/tencent-s2tt/ggml_allocations.c bases/tencent-s2tt/verify_allocator_probe.py /opt/allocator-probe/

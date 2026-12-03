@@ -14,6 +14,9 @@ on:
       source_image:
         description: Verified Tencent CUDA runtime source image
         required: false
+      dockerfile:
+        description: Runtime Dockerfile (optional incremental build)
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -43,7 +46,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: bases/tencent-s2tt/Dockerfile
+          file: ${{ inputs.dockerfile || 'bases/tencent-s2tt/Dockerfile' }}
           platforms: ${{ matrix.platform }}
           push: true
           provenance: false

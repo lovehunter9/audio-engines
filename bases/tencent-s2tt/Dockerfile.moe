@@ -1,0 +1,6 @@
+ARG SOURCE_IMAGE
+FROM ${SOURCE_IMAGE}
+ARG VERSION=dev
+ARG COMMIT=unknown
+COPY wrapper/tencent_s2tt/api.py wrapper/tencent_s2tt/backend.py wrapper/tencent_s2tt/tencent_revised_rpc.py /app/wrapper/tencent_s2tt/
+LABEL org.opencontainers.image.title=audio-tencent-s2tt org.opencontainers.image.version=${VERSION} org.opencontainers.image.revision=${COMMIT}

@@ -22,7 +22,8 @@ def build_app(factory=None, family="tencent"):
     options = SimpleNamespace(cache=args.text('--cache-dir', '/data/s2st'),
         model=args.text('--translation-model', '/data/s2st/assets/Tencent_GGUF/Hy-SimulMT-30B-A3B-Q4_K_M.gguf'),
         metadata=args.text('--translation-metadata', '/data/s2st/assets/Tencent_meta'),
-        vad=args.text('--vad-model', '/data/s2st/assets/Tencent_VAD'))
+        vad=args.text('--vad-model', '/data/s2st/assets/Tencent_VAD'),
+        n_cpu_moe=int(args.text('--n-cpu-moe', '0')))
     is_youdao = family == 'youdao'
     model = os.environ.get('MODEL_NAME', 'youdao/Confucius4-Q5_K_M' if is_youdao else 'tencent/Hy-SimulMT-Q4_K_M')
     state = {'backend': None, 'fault': None, 'loop': None}

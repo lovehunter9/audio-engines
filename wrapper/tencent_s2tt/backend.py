@@ -76,7 +76,7 @@ class Backend:
             async with httpx.AsyncClient(transport=httpx.MockTransport(metadata)) as client:
                 settings = await discover(settings, http=client)
         self.pool = NativePool(snapshot, self.directory/'native', Path('/opt/tencent-native/llama-mtmd-native-rpc'),
-                               settings.no_chinese_target)
+                               settings.no_chinese_target, n_cpu_moe=self.options.n_cpu_moe)
         await self.pool.start()
         self.resources.native_pid = self.pool.process.pid
         self.resources.native_log = self.directory/'native/backend.log'
@@ -153,10 +153,6 @@ class Backend:
             async def consume(event):
                 nonlocal text, terminal, first_text
                 kind = event.get('event')
-                if kind == 'chunk':
-                    observed = engine.activity.observation(event)
-                    if observed is not None:
-                        await emit({'type': 'progress', 'stage': 'speech_activity', **observed})
                 if kind == 'error':
                     raise RuntimeError(str(event))
                 if kind == 'done':
@@ -172,8 +168,6 @@ class Backend:
                         'recovery': event.get('recovery'), 'has_text': bool(event.get('text'))})
             try:
                 await engine.prepare()
-                from .voice_activity import ObservedActivity
-                engine.activity = ObservedActivity(engine.activity)
                 async for pcm in chunks:
                     if not owned:
                         if self.lock.locked():
