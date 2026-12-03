@@ -1,0 +1,28 @@
+name: kokoro-cuda-dev-ci
+on:
+  push:
+    branches: ['codex/kokoro-cuda']
+  workflow_dispatch:
+    inputs:
+      namespace:
+        default: lovehunter9
+        type: string
+      image_tag:
+        default: kokoro-cuda-20261203-1
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: kokoro-cuda-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository_owner == 'lovehunter9'
+    uses: ./.github/workflows/build-image.yml
+    with:
+      base: kokoro-cuda
+      repo: audio-kokoro-cuda
+      namespace: ${{ inputs.namespace || 'lovehunter9' }}
+      image_tag: ${{ inputs.image_tag || 'kokoro-cuda-20261203-1' }}
+      slices: '[{"arch":"amd64","platform":"linux/amd64","runner":"ubuntu-latest"}]'
+    secrets: inherit

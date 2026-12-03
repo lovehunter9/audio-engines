@@ -246,6 +246,7 @@ passes. For the same reason the build's final import check must go **through**
 | `dasheng` | `beclab/audio-dasheng` | `sound_fx` | Dasheng-AudioGen diffusion (in-process transformers) | in progress |
 | `soulx` | `beclab/audio-soulx` | `tts_dialogue` | SoulX-Podcast (in-process, cloned at build) | in progress |
 | `crispasr` | `beclab/audio-crispasr` | `tts` | Voxtral-4B-TTS on CrispASR ggml (in-process, amd64 only) | in progress |
+| `kokoro-cuda` | `beclab/audio-kokoro-cuda` | `tts` | Same Kokoro v1.1-zh module on PyTorch CUDA 12.8 (amd64) | development |
 | `kokoro-xpu` | `beclab/audio-kokoro-xpu` | `tts` | Kokoro-82M v1.1-zh English and Mandarin presets on PyTorch XPU (discrete Intel Arc, amd64 only), CPU without a card | in progress |
 | `firered` | `beclab/audio-firered` | `tts`, `tts_clone`, `tts_design` | FireRedTTS3-Instruct in-process (OpenAI and ElevenLabs) | in progress |
 | `breeze` | `beclab/audio-breeze` | `tts`, `tts_clone`, `tts_design` | Breeze TTS 2 in-process (OpenAI and ElevenLabs) | in progress |
