@@ -27,6 +27,14 @@ if [ -d "$dir/patches" ]; then
     done < <(find "$dir/patches" \( -name '*.py' -o -name '*.patch' \) -type f | sort)
 fi
 
+case "$BASE" in
+    tencent-s2tt|youdao-s2tt)
+        while IFS= read -r f; do
+            hash_inputs="$hash_inputs $f"
+        done < <(find "$dir" -type f ! -name deps.Dockerfile ! -name append.env | sort)
+        ;;
+esac
+
 if command -v sha256sum >/dev/null; then
     h=$(cat $hash_inputs | sha256sum | cut -c1-12)
 else

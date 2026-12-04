@@ -3,6 +3,8 @@ from . import tasks
 
 # base -> ordered [(caps served together, module)]; first match wins, one instance = one model.
 BASES = {
+    "youdao-s2tt": [(("audio_s2s",), "youdao_s2tt")],
+    "tencent-s2tt": [(("audio_s2s",), "tencent_s2tt")],
     "qwen": [
         (("stt", "stt_stream"), "stt_stream"),
         (("align",), "align"),
@@ -141,6 +143,8 @@ BASES = {
 
 # module -> the model family it runs; parameter size is read off the model id instead.
 FAMILIES = {
+    "youdao_s2tt": "confucius-simultaneous-translation",
+    "tencent_s2tt": "hunyuan-simultaneous-translation",
     "stt_stream": "qwen3-asr",
     "align": "qwen3-forced-aligner",
     "whisper": "faster-whisper",
@@ -169,6 +173,14 @@ FAMILIES = {
 
 # (module, capability) -> [(method, path, description, takes async=1)] that capability mounts.
 _MOUNTS = {
+    ("youdao_s2tt", "audio_s2s"): [
+        ("POST", "/v1/audio/translations", "Speech translation to text; JSON/NDJSON", True),
+        ("WS", "/v1/audio/translations/stream", "Realtime PCM16 input to incremental translated text", False),
+    ],
+    ("tencent_s2tt", "audio_s2s"): [
+        ("POST", "/v1/audio/translations", "Speech translation to text; JSON/NDJSON", True),
+        ("WS", "/v1/audio/translations/stream", "Realtime PCM16 input to incremental translated text", False),
+    ],
     ("stt_stream", "stt"): [
         ("POST", "/v1/audio/transcriptions",
          "Offline transcription (single / batch segments)", True),
@@ -541,6 +553,8 @@ def _protocol(path):
 
 
 def _operation_id(module, cap, method, path):
+    if module in ("tencent_s2tt", "youdao_s2tt") and method == "WS" and path == "/v1/audio/translations/stream":
+        return "audio.translate.stream"
     if cap == "tts_dialogue" and path == "/v1/audio/speech":
         return "speech.dialogue"
     if cap == "sound_fx":

@@ -222,6 +222,8 @@ passes. For the same reason the build's final import check must go **through**
 
 | Base | Image | Capabilities | Engine / runtime | Status |
 |---|---|---|---|---|
+| `tencent-s2tt` | `beclab/audio-s2st-tencent` | `audio_s2s` | Hy-SimulMT native CUDA streaming speech translation to text | available |
+| `youdao-s2tt` | `beclab/audio-s2st-youdao` | `audio_s2s` | R2T2 recognition and T3PO native CUDA translation to text | available |
 | `qwen` | `beclab/audio-qwen` | `stt`, `stt_stream`, `align` | qwen-asr transformers; one package, two loads | in progress |
 | `ov` | `beclab/audio-qwen-ov` | `stt`, `stt_stream`, `align` | OpenVINO Qwen3-ASR + ForcedAligner (Intel iGPU / Arc, amd64) | in progress |
 | `whisperov` | `beclab/audio-whisper-ov` | `stt` (+ `/v1/audio/translations`) | OpenVINO GenAI WhisperPipeline (Intel GPU, amd64) | in progress |
