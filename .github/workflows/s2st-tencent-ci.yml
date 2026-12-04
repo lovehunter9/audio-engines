@@ -1,0 +1,34 @@
+name: s2st-tencent-ci
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'wrapper/tencent_s2tt/**'
+      - 'wrapper/caps/tencent_s2tt.py'
+      - 'wrapper/catalog.py'
+      - 'bases/tencent-s2tt/**'
+      - '.github/workflows/s2st-tencent-ci.yml'
+      - '.github/workflows/build-image.yml'
+  workflow_dispatch:
+    inputs:
+      namespace:
+        description: Docker Hub namespace
+        default: beclab
+      image_tag:
+        description: Image tag
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: tencent-s2tt-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    uses: ./.github/workflows/build-image.yml
+    with:
+      base: tencent-s2tt
+      repo: audio-s2st-tencent
+      namespace: ${{ inputs.namespace || github.repository_owner }}
+      image_tag: ${{ inputs.image_tag || '' }}
+    secrets: inherit

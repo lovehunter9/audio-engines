@@ -1,0 +1,17 @@
+{
+  "private_init": {
+    "type": "init",
+    "latency_mode": "native",
+    "force_break_threshold": 15,
+    "punct_force": true,
+    "idle_force_seconds": 0.2,
+    "terms": []
+  },
+  "services": {
+    "asr_allocation": "bounded",
+    "t3po_context": 8192,
+    "kv": "f16",
+    "history_window": 128,
+    "MT_idle_sleep_seconds": 10
+  }
+}

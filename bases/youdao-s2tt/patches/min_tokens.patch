@@ -1,0 +1,30 @@
+--- a/tools/server/server-task.h
++++ b/tools/server/server-task.h
+@@ -60,0 +61 @@
++    int32_t min_tokens = 0; // vLLM-compatible minimum before accepting EOG
+--- a/tools/server/server-schema.cpp
++++ b/tools/server/server-schema.cpp
+@@ -49,0 +50,4 @@
++    add((new field_num("min_tokens", params.min_tokens))
++        ->set_hard_limits(0, INT32_MAX)
++        ->set_desc("Minimum generated tokens before accepting end-of-generation"));
++
+@@ -130,0 +135 @@
++        ->add_alias("repetition_penalty")
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -1792 +1792 @@
+-            bool use_backend_sampling = task.params.sampling.backend_sampling;
++            bool use_backend_sampling = task.params.sampling.backend_sampling && task.params.min_tokens == 0;
+@@ -3845,0 +3846,3 @@
++            if (slot.task->params.min_tokens > 0 && slot.can_speculate()) {
++                throw std::runtime_error("min_tokens does not support speculative decoding");
++            }
+@@ -3855,0 +3859,7 @@
++                if ((int32_t) slot.stats.n_gen < slot.task->params.min_tokens) {
++                    float * logits = llama_get_logits_ith(slot.ctx_tgt, tok_idx);
++                    const auto * vocab = llama_model_get_vocab(llama_get_model(slot.ctx_tgt));
++                    for (llama_token token = 0; token < llama_vocab_n_tokens(vocab); ++token) {
++                        if (llama_vocab_is_eog(vocab, token)) { logits[token] = -INFINITY; }
++                    }
++                }
