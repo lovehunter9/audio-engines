@@ -8,6 +8,7 @@ on:
       - 'wrapper/caps/tencent_s2tt.py'
       - 'wrapper/catalog.py'
       - 'bases/tencent-s2tt/**'
+      - 'bases/s2tt-runtime/**'
       - '.github/workflows/s2st-tencent-ci.yml'
       - '.github/workflows/build-image.yml'
   workflow_dispatch:

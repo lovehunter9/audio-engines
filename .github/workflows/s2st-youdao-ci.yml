@@ -8,6 +8,7 @@ on:
       - 'wrapper/caps/youdao_s2tt.py'
       - 'wrapper/catalog.py'
       - 'bases/youdao-s2tt/**'
+      - 'bases/s2tt-runtime/**'
       - '.github/workflows/s2st-youdao-ci.yml'
       - '.github/workflows/build-image.yml'
   workflow_dispatch:
